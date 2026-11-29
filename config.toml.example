@@ -1,19 +1,21 @@
 # Example configuration file for minikv-coord.
 #
 # minikv-coord reads config.toml, then config.local.toml, from the directory
-# it starts in, then the MINIKV_* environment variables (only for keys whose
-# names contain no "_", such as MINIKV_ROLE). minikv-volume reads no
-# configuration file: it takes its settings from its command line.
+# it starts in, then the MINIKV_* environment variables, where "__" separates
+# the levels of a key: MINIKV_COORDINATOR__BIND_ADDR sets bind_addr below, and
+# MINIKV_COORDINATOR__PEERS takes a comma-separated list. Each source replaces
+# the values of the ones before it, and a flag given on the command line
+# replaces them all. A value that is not valid stops minikv-coord with an
+# error. minikv-volume reads no configuration file: it takes its settings from
+# its command line.
 
-# Required by the format. minikv-coord uses its --id flag, not this value.
+# Not read by minikv-coord, which uses its --id flag.
 node_id = "coord-1"
 role = "coordinator"
 
 [coordinator]
-# minikv-coord applies these five settings. A value from this file replaces
-# the matching flag, except the values 0.0.0.0:5000 (bind_addr), 0.0.0.0:5001
-# (grpc_addr), ./coord-data (db_path), [] (peers) and 3 (replicas), which
-# leave the flag in effect.
+# minikv-coord applies these five settings. Each one is optional: the values
+# shown are the defaults.
 bind_addr = "0.0.0.0:8000"   # HTTP API (--bind)
 grpc_addr = "0.0.0.0:8001"   # gRPC between the nodes (--grpc)
 db_path = "./coord-data"     # metadata, Raft log, vector index and audit log (--db)

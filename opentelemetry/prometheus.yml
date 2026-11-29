@@ -10,9 +10,9 @@ scrape_configs:
   - job_name: 'minikv-coordinator'
     static_configs:
       - targets:
-          - 'coord-1:5000'
-          - 'coord-2:5000'
-          - 'coord-3:5000'
+          - 'coord-1:8000'
+          - 'coord-2:8000'
+          - 'coord-3:8000'
     metrics_path: '/metrics'
 
   # Volume metrics

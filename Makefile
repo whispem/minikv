@@ -107,8 +107,8 @@ serve:
 run-coord:
 	cargo run --release --bin minikv-coord -- serve \
 		--id coord-1 \
-		--bind 0.0.0.0:5000 \
-		--grpc 0.0.0.0:5001 \
+		--bind 0.0.0.0:8000 \
+		--grpc 0.0.0.0:8001 \
 		--db ./coord-data
 
 run-volume:
@@ -118,7 +118,7 @@ run-volume:
 		--grpc 0.0.0.0:6001 \
 		--data ./vol1-data \
 		--wal ./vol1-wal \
-		--coordinators http://localhost:5000
+		--coordinators http://localhost:8000
 
 docker-build:
 	docker build -f Dockerfile.coordinator -t minikv-coord:latest .

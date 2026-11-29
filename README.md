@@ -88,23 +88,21 @@ make build
 make serve
 ```
 
-On macOS, port 5000 is taken by the AirPlay Receiver. Turn it off in System Settings › General › AirDrop & Handoff before running `make serve`.
-
 Basic checks:
 
 ```bash
-curl -s http://127.0.0.1:5000/health/live
-curl -s http://127.0.0.1:5000/health/ready
-curl -s http://127.0.0.1:5000/metrics
-curl -s http://127.0.0.1:5000/admin/status
+curl -s http://127.0.0.1:8000/health/live
+curl -s http://127.0.0.1:8000/health/ready
+curl -s http://127.0.0.1:8000/metrics
+curl -s http://127.0.0.1:8000/admin/status
 ```
 
-Store an object, then read it from the other coordinators. The coordinators listen on ports 5000, 5002 and 5004. Writes go to the leader: if coordinator 1 is not the leader, the `PUT` answers `503` and the `x-minikv-leader` header tells you which one is.
+Store an object, then read it from the other coordinators. The coordinators listen on ports 8000, 8002 and 8004. Writes go to the leader: if coordinator 1 is not the leader, the `PUT` answers `503` and the `x-minikv-leader` header tells you which one is.
 
 ```bash
-curl -X PUT --data-binary "hello" http://127.0.0.1:5000/s3/demo/hello.txt
-curl http://127.0.0.1:5002/s3/demo/hello.txt
-curl http://127.0.0.1:5004/s3/demo/hello.txt
+curl -X PUT --data-binary "hello" http://127.0.0.1:8000/s3/demo/hello.txt
+curl http://127.0.0.1:8002/s3/demo/hello.txt
+curl http://127.0.0.1:8004/s3/demo/hello.txt
 ```
 
 ## Python SDK

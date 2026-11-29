@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RocksDB 0.25 (bundled RocksDB 11.8.1) replaces RocksDB 0.22 (RocksDB 8.10), which does not build with GCC 15, the compiler of Ubuntu 26.04 and other recent distributions.
 - minikv now requires Rust 1.88 or newer, the minimum of RocksDB 0.25 (was 1.81).
 - minikv uses the Rust 2024 edition (was 2021). The code is migrated with `cargo fix --edition` and `cargo clippy --fix`, and formatted with the 2024 style. Nothing changes in its behavior.
+- **BREAKING (configuration):** in the environment, `__` now separates the levels of a key, and names keep their `_`: `MINIKV_COORDINATOR__BIND_ADDR` sets `coordinator.bind_addr`, and `MINIKV_COORDINATOR__PEERS` takes a comma-separated list. `MINIKV_COORDINATOR_REPLICAS` becomes `MINIKV_COORDINATOR__REPLICAS`. Before, `_` separated both, so no setting whose name holds a `_` could come from the environment.
+- **BREAKING (configuration):** `minikv-coord` stops with an error when a configuration file or a `MINIKV_*` variable holds a value that is not valid, instead of ignoring every source and using its flags.
+- **BREAKING (ports):** 8000 (HTTP) and 8001 (gRPC) are the coordinator ports everywhere, as in `minikv-coord` since v0.9.0. The CLI, the README, the Makefile, the scripts, the benchmarks, the Docker image, docker-compose, the Prometheus configuration and the Python SDK used 5000 or 8080. `make serve` and docker-compose now publish the coordinators on 8000, 8002 and 8004. A local cluster no longer conflicts with the AirPlay Receiver of macOS, which takes port 5000.
+
+### Fixed
+
+- `minikv-coord` applies its settings in this order of priority: the flags given on the command line, the `MINIKV_COORDINATOR__*` variables, `config.local.toml`, `config.toml`, then the defaults. Before, a value in the file replaced a flag given on the command line, and the file values `0.0.0.0:5000` and `0.0.0.0:5001`, kept from older defaults, were ignored.
+- A `[coordinator]` section, or the environment, can set only some settings: the others keep their defaults. Before, a section that lacked `bind_addr`, `grpc_addr`, `db_path` or `peers` made `minikv-coord` ignore the whole configuration.
+- The CLI reaches a coordinator started with its defaults: without `--coordinator`, it used `http://localhost:5000`, while the coordinator listens on port 8000.
+- Time series: a series holds one point per timestamp. A point replaces the one stored at its timestamp, so writing the same points again no longer doubles them. Within one write, the last point given for a timestamp is kept.
 
 ### Removed
 

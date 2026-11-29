@@ -21,7 +21,7 @@ requests = None
 
 @dataclass
 class MinikvConfig:
-    base_url: str = "http://localhost:8080"
+    base_url: str = "http://localhost:8000"
     api_key: Optional[str] = None
     timeout_seconds: int = 15
 

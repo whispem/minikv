@@ -41,10 +41,10 @@
 //! ```bash
 //! minikv-coord serve \
 //!   --id coord-1 \
-//!   --bind 0.0.0.0:5000 \
-//!   --grpc 0.0.0.0:5001 \
+//!   --bind 0.0.0.0:8000 \
+//!   --grpc 0.0.0.0:8001 \
 //!   --db ./coord-data \
-//!   --peers coord-2:5001,coord-3:5001
+//!   --peers coord-2:8001,coord-3:8001
 //! ```
 //!
 //! `--peers` lists the gRPC addresses of the other coordinators.
@@ -58,7 +58,7 @@
 //!   --advertise vol-1:6001 \
 //!   --data ./vol-data \
 //!   --wal ./vol-wal \
-//!   --coordinators http://coord-1:5000,http://coord-2:5000,http://coord-3:5000
+//!   --coordinators http://coord-1:8000,http://coord-2:8000,http://coord-3:8000
 //! ```
 //!
 //! `--coordinators` lists the HTTP addresses of every coordinator: the volume
@@ -69,7 +69,7 @@
 //! ### Use the CLI
 //! ```bash
 //! # Put a blob
-//! minikv put my-key --file ./data.bin --coordinator http://localhost:5000
+//! minikv put my-key --file ./data.bin --coordinator http://localhost:8000
 //!
 //! # Get a blob
 //! minikv get my-key --output ./out.bin
@@ -78,7 +78,7 @@
 //! minikv delete my-key
 //! ```
 //!
-//! The CLI uses `http://localhost:5000` when `--coordinator` is not given. The
+//! The CLI uses `http://localhost:8000` when `--coordinator` is not given. The
 //! cluster operations (`verify`, `repair`, `compact`, `rebalance`, `upgrade`
 //! and `stream`) are not implemented yet: they exit with status 1 and name the
 //! release planned for them.

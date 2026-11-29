@@ -1,13 +1,20 @@
 //! The `minikv-coord` binary.
 //!
 //! `serve` takes `bind_addr`, `grpc_addr`, `db_path`, `peers` and `replicas`
-//! from its flags and from the `[coordinator]` section of the configuration
-//! file (see [`minikv::common::Config::load`]). It does not apply the other
-//! settings of that section, and logs a warning for each one that differs
-//! from its default.
+//! from, in this order of priority: its flags, the `MINIKV_COORDINATOR__*`
+//! environment variables, `config.local.toml`, `config.toml` (see
+//! [`minikv::common::Config::load`]), and the defaults. It does not apply the
+//! other settings of the `[coordinator]` section, and logs a warning for each
+//! one that differs from its default. It stops with an error when a source
+//! holds a value that is not valid.
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
+use minikv::common::config::{
+    DEFAULT_COORDINATOR_DB_PATH, DEFAULT_COORDINATOR_GRPC_ADDR, DEFAULT_COORDINATOR_HTTP_ADDR,
+    DEFAULT_REPLICAS,
+};
 use minikv::{Coordinator, common::CoordinatorConfig};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -25,19 +32,24 @@ enum Commands {
         #[arg(long)]
         id: String,
 
-        #[arg(long, default_value = "0.0.0.0:8000")]
-        bind: String,
+        /// HTTP API address.
+        #[arg(long, default_value = DEFAULT_COORDINATOR_HTTP_ADDR)]
+        bind: SocketAddr,
 
-        #[arg(long, default_value = "0.0.0.0:8001")]
-        grpc: String,
+        /// gRPC address, between the nodes.
+        #[arg(long, default_value = DEFAULT_COORDINATOR_GRPC_ADDR)]
+        grpc: SocketAddr,
 
-        #[arg(long, default_value = "./coord-data")]
+        /// Directory of the metadata, Raft log, vector index and audit log.
+        #[arg(long, default_value = DEFAULT_COORDINATOR_DB_PATH)]
         db: PathBuf,
 
+        /// gRPC addresses of the other coordinators, separated by commas.
         #[arg(long, value_delimiter = ',')]
         peers: Vec<String>,
 
-        #[arg(long, default_value = "3")]
+        /// Number of volumes that store each value.
+        #[arg(long, default_value_t = DEFAULT_REPLICAS)]
         replicas: usize,
     },
 }
@@ -51,7 +63,8 @@ async fn main() -> anyhow::Result<()> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches)?;
 
     match cli.command {
         Commands::Serve {
@@ -62,49 +75,43 @@ async fn main() -> anyhow::Result<()> {
             peers,
             replicas,
         } => {
-            let file_config = match minikv::common::config::Config::try_load() {
-                Ok(config) => config.coordinator,
-                Err(e) => {
-                    tracing::info!("No usable config.toml ({}), using command line flags", e);
-                    None
-                }
+            let serve = matches.subcommand_matches("serve");
+            let given = |flag: &str| {
+                serve.and_then(|m| m.value_source(flag)) == Some(ValueSource::CommandLine)
             };
-            let bind_addr = bind.parse()?;
-            let grpc_addr = grpc.parse()?;
-            let db_path = db;
-            let mut coord_config = CoordinatorConfig {
-                bind_addr,
-                grpc_addr,
-                db_path,
-                peers,
-                replicas,
-                ..Default::default()
+
+            let section = minikv::common::config::Config::try_load_coordinator()
+                .map_err(|e| anyhow::anyhow!("invalid configuration: {}", e))?;
+            let mut coord_config = match section {
+                Some(section) => {
+                    warn_about_ignored_settings(&section);
+                    CoordinatorConfig {
+                        bind_addr: section.bind_addr,
+                        grpc_addr: section.grpc_addr,
+                        db_path: section.db_path,
+                        peers: section.peers,
+                        replicas: section.replicas,
+                        ..Default::default()
+                    }
+                }
+                None => CoordinatorConfig::default(),
             };
-            if let Some(file_conf) = file_config {
-                warn_about_ignored_settings(&file_conf);
-                // A value from the file replaces the flag, unless it equals
-                // the value it is compared with below: then the flag stays.
-                let bind_addr = file_conf.bind_addr;
-                let grpc_addr = file_conf.grpc_addr;
-                let db_path = file_conf.db_path.clone();
-                let peers = file_conf.peers.clone();
-                let replicas = file_conf.replicas;
-                if bind_addr != "0.0.0.0:5000".parse().unwrap() {
-                    coord_config.bind_addr = bind_addr;
-                }
-                if grpc_addr != "0.0.0.0:5001".parse().unwrap() {
-                    coord_config.grpc_addr = grpc_addr;
-                }
-                if db_path.as_path() != std::path::Path::new("./coord-data") {
-                    coord_config.db_path = db_path;
-                }
-                if !peers.is_empty() {
-                    coord_config.peers = peers;
-                }
-                if replicas != 3 {
-                    coord_config.replicas = replicas;
-                }
+            if given("bind") {
+                coord_config.bind_addr = bind;
             }
+            if given("grpc") {
+                coord_config.grpc_addr = grpc;
+            }
+            if given("db") {
+                coord_config.db_path = db;
+            }
+            if given("peers") {
+                coord_config.peers = peers;
+            }
+            if given("replicas") {
+                coord_config.replicas = replicas;
+            }
+
             let coord = Coordinator::new(coord_config, id);
             coord.serve().await?;
         }

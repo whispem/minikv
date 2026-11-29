@@ -23,7 +23,7 @@ use std::process::ExitCode;
 #[command(version)]
 struct Cli {
     /// HTTP address of a coordinator. Accepted before or after the subcommand.
-    #[arg(long, global = true, default_value = "http://localhost:5000")]
+    #[arg(long, global = true, default_value = minikv::common::config::DEFAULT_COORDINATOR_URL)]
     coordinator: String,
 
     #[command(subcommand)]

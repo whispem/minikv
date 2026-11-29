@@ -39,7 +39,7 @@ docker compose up -d
 
 # Baseline writes (example)
 for i in $(seq 1 1000); do
-  curl -s -X PUT "http://localhost:8080/s3/test-bucket/key-$i" \
+  curl -s -X PUT "http://localhost:8000/s3/test-bucket/key-$i" \
     --data "value-$i" >/dev/null
  done
 
@@ -47,21 +47,21 @@ for i in $(seq 1 1000); do
 docker stop minikv-volume-1
 
 # Health and metrics checks
-curl -s http://localhost:8080/health/live
-curl -s http://localhost:8080/health/ready
-curl -s http://localhost:8080/metrics | head -n 40
+curl -s http://localhost:8000/health/live
+curl -s http://localhost:8000/health/ready
+curl -s http://localhost:8000/metrics | head -n 40
 
 # Sample reads during outage
-curl -i -s "http://localhost:8080/s3/test-bucket/key-10"
-curl -i -s "http://localhost:8080/s3/test-bucket/key-500"
+curl -i -s "http://localhost:8000/s3/test-bucket/key-10"
+curl -i -s "http://localhost:8000/s3/test-bucket/key-500"
 
 # Restart failed volume
 docker start minikv-volume-1
 
 # Post-recovery checks
-curl -s http://localhost:8080/health/live
-curl -s http://localhost:8080/health/ready
-curl -s http://localhost:8080/metrics | head -n 40
+curl -s http://localhost:8000/health/live
+curl -s http://localhost:8000/health/ready
+curl -s http://localhost:8000/metrics | head -n 40
 ```
 
 ## Verification Points

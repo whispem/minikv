@@ -8,7 +8,7 @@ Unless a scenario says otherwise, start a local cluster with:
 make serve
 ```
 
-It runs 3 coordinators (HTTP on 5000, 5002, 5004) and 3 volumes (HTTP on 6000, 6002, 6004). On a coordinator, `GET /admin/status` reports its role, term, leader, commit index, applied index, log length, and the volumes it considers live.
+It runs 3 coordinators (HTTP on 8000, 8002, 8004) and 3 volumes (HTTP on 6000, 6002, 6004). On a coordinator, `GET /admin/status` reports its role, term, leader, commit index, applied index, log length, and the volumes it considers live.
 
 The whole distributed path replays in one command:
 
@@ -23,7 +23,7 @@ Automated: `tests/distributed_cluster.rs`, with real processes.
 Context: a write goes through the leader, reaches every replica, and becomes visible on every coordinator.
 
 Steps:
-1. Read `GET /admin/status` on 5000, 5002 and 5004 to find the leader.
+1. Read `GET /admin/status` on 8000, 8002 and 8004 to find the leader.
 2. `PUT /s3/demo/hello.txt` on the leader.
 3. Read `GET /health` on the three volumes and compare `total_keys`.
 4. `GET /s3/demo/hello.txt` on each coordinator.

@@ -8,13 +8,13 @@ Verify that backups are usable and recovery is repeatable.
 
 ## Preconditions
 
-- Coordinator is reachable on http://localhost:8080
+- Coordinator is reachable on http://localhost:8000
 - BACKUP_MANAGER is initialized by the running process
 
 ## 1. Create a full backup
 
 ```bash
-curl -s -X POST http://localhost:8080/admin/backup \
+curl -s -X POST http://localhost:8000/admin/backup \
   -H 'Content-Type: application/json' \
   -d '{"type":"full"}'
 ```
@@ -24,7 +24,7 @@ Expected: status started and a backup_id.
 ## 2. List backups
 
 ```bash
-curl -s http://localhost:8080/admin/backups
+curl -s http://localhost:8000/admin/backups
 ```
 
 Expected: backup_id is present in the backup list.
@@ -32,7 +32,7 @@ Expected: backup_id is present in the backup list.
 ## 3. Restore backup
 
 ```bash
-curl -s -X POST http://localhost:8080/admin/restore \
+curl -s -X POST http://localhost:8000/admin/restore \
   -H 'Content-Type: application/json' \
   -d '{"backup_id":"<backup_id>","target_path":"./restore-drill"}'
 ```

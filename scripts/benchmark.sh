@@ -77,14 +77,14 @@ trap "rm -rf ${BENCH_DIR}; pkill -P $$ 2>/dev/null || true" EXIT
 # Start coordinators
 echo -e "${YELLOW}Starting ${NUM_COORDS} coordinators...${NC}"
 for i in $(seq 1 ${NUM_COORDS}); do
-    COORD_HTTP=$((5000 + (i-1)*2))
-    COORD_GRPC=$((5001 + (i-1)*2))
+    COORD_HTTP=$((8000 + (i-1)*2))
+    COORD_GRPC=$((8001 + (i-1)*2))
 
     # Build peers list (exclude self)
     PEERS=""
     for j in $(seq 1 ${NUM_COORDS}); do
         if [ $j -ne $i ]; then
-            PEER_GRPC=$((5001 + (j-1)*2))
+            PEER_GRPC=$((8001 + (j-1)*2))
             if [ -z "$PEERS" ]; then
                 PEERS="127.0.0.1:$PEER_GRPC"
             else
@@ -108,7 +108,7 @@ done
 # Every volume sends its heartbeats to every coordinator.
 COORDINATORS=""
 for i in $(seq 1 ${NUM_COORDS}); do
-    COORDINATORS="${COORDINATORS:+$COORDINATORS,}http://127.0.0.1:$((5000 + (i-1)*2))"
+    COORDINATORS="${COORDINATORS:+$COORDINATORS,}http://127.0.0.1:$((8000 + (i-1)*2))"
 done
 echo ""
 
@@ -138,7 +138,7 @@ echo -n "Waiting for a leader with live volumes"
 BASE_URL=""
 for attempt in {1..60}; do
     for i in $(seq 1 ${NUM_COORDS}); do
-        URL="http://127.0.0.1:$((5000 + (i-1)*2))"
+        URL="http://127.0.0.1:$((8000 + (i-1)*2))"
         if curl -sf "${URL}/health/ready" 2>/dev/null | jq -e '.is_leader == true' > /dev/null 2>&1; then
             BASE_URL="${URL}"
             break
@@ -171,7 +171,7 @@ const getRate = new Rate('get_success');
 const putLatency = new Trend('put_latency');
 const getLatency = new Trend('get_latency');
 
-const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:5000';
+const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:8000';
 const OBJECT_SIZE = parseInt(__ENV.OBJECT_SIZE || '1048576');
 
 export let options = {

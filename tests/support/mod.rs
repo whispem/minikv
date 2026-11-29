@@ -64,17 +64,30 @@ pub struct Process {
     args: Vec<String>,
     dir: PathBuf,
     log: PathBuf,
+    env: Vec<(String, String)>,
     child: Option<Child>,
 }
 
 impl Process {
     pub fn start(name: &str, binary: &'static str, args: Vec<String>, dir: &Path) -> Self {
+        Self::start_with_env(name, binary, args, dir, Vec::new())
+    }
+
+    /// Same as [`Process::start`], with these environment variables added.
+    pub fn start_with_env(
+        name: &str,
+        binary: &'static str,
+        args: Vec<String>,
+        dir: &Path,
+        env: Vec<(String, String)>,
+    ) -> Self {
         let mut process = Self {
             name: name.to_string(),
             binary,
             args,
             dir: dir.to_path_buf(),
             log: dir.join(format!("{}.log", name)),
+            env,
             child: None,
         };
         process.spawn();
@@ -92,6 +105,7 @@ impl Process {
             .args(&self.args)
             .current_dir(&self.dir)
             .env("RUST_LOG", "info")
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(log_err))
             .spawn()
@@ -111,6 +125,22 @@ impl Process {
     pub fn restart(&mut self) {
         self.stop();
         self.spawn();
+    }
+
+    /// Waits up to `timeout` for the process to exit, and returns whether it
+    /// exited successfully, or `None` if it is still running.
+    pub fn wait_exit(&mut self, timeout: Duration) -> Option<bool> {
+        let deadline = Instant::now() + timeout;
+        let child = self.child.as_mut()?;
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                return Some(status.success());
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Everything the process wrote so far.

@@ -8,7 +8,7 @@ const writeLatency = new Trend('write_latency');
 const readLatency = new Trend('read_latency');
 const bytesWritten = new Counter('bytes_written');
 
-const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:5000';
+const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:8000';
 const OBJECT_SIZE = parseInt(__ENV.OBJECT_SIZE || '1048576');
 const WRITE_RATIO = 0.9;
 

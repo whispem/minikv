@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   echo "Usage: $0 [host:port] [output_dir]"
-  echo "Example: $0 localhost:8080 ./metrics_logs"
+  echo "Example: $0 localhost:8000 ./metrics_logs"
 }
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
@@ -17,7 +17,7 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
-COORD_HOST="${1:-localhost:8080}"
+COORD_HOST="${1:-localhost:8000}"
 OUTDIR="${2:-./metrics_logs}"
 DATE="$(date +"%Y%m%d_%H%M%S")"
 

@@ -24,21 +24,12 @@ fn resolve_bin(var_names: &[&str]) -> Option<String> {
     None
 }
 
-fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String, String) {
+fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String) {
     let coord_bin = resolve_bin(&["CARGO_BIN_EXE_minikv-coord", "CARGO_BIN_EXE_minikv_coord"])
         .expect("Coordinator binary env var not set by cargo test");
     let coord_data = format!("coord-s3-data-{}", test_id);
     let _ = fs::remove_dir_all(&coord_data);
     let _ = fs::create_dir_all(&coord_data);
-    let config_path = format!("/tmp/minikv-config-s3-{}.toml", test_id);
-    fs::write(
-        &config_path,
-        format!(
-            "node_id = 'coord-s3-{}'\nrole = 'coordinator'\nreplicas = 1\n",
-            test_id
-        ),
-    )
-    .expect("Failed to write config.toml");
 
     let mut cmd = Command::new(coord_bin);
     cmd.args([
@@ -51,14 +42,15 @@ fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String,
         &format!("127.0.0.1:{}", grpc_port),
         "--db",
         &coord_data,
+        "--replicas",
+        "1",
     ]);
     cmd.env_clear();
     for (key, value) in env::vars() {
-        if key != "MINIKV_CONFIG" && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
+        if !key.starts_with("MINIKV_") && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
             cmd.env(&key, &value);
         }
     }
-    cmd.env("MINIKV_CONFIG", &config_path);
     cmd.env("RUST_LOG", "debug");
     cmd.env("RUST_BACKTRACE", "1");
 
@@ -71,7 +63,6 @@ fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String,
     (
         cmd.spawn().expect("Failed to launch minikv-coord server"),
         coord_data,
-        config_path,
     )
 }
 
@@ -108,7 +99,7 @@ fn start_volume(
     ]);
     cmd.env_clear();
     for (key, value) in env::vars() {
-        if key != "MINIKV_CONFIG" && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
+        if !key.starts_with("MINIKV_") && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
             cmd.env(&key, &value);
         }
     }
@@ -172,7 +163,7 @@ async fn test_s3_put_get() {
     let vol_http = get_free_port();
     let vol_grpc = get_free_port();
 
-    let (mut coord, coord_data, config_path) = start_coord(coord_http, coord_grpc, &test_id);
+    let (mut coord, coord_data) = start_coord(coord_http, coord_grpc, &test_id);
     let live_url = format!("http://127.0.0.1:{}/health/live", coord_http);
     wait_for_endpoint(&mut [&mut coord], &live_url).await;
 
@@ -200,7 +191,6 @@ async fn test_s3_put_get() {
     let _ = volume.kill();
     let _ = volume.wait();
 
-    let _ = fs::remove_file(config_path);
     let _ = fs::remove_file(format!("coord-s3-{}.log", test_id));
     let _ = fs::remove_file(format!("vol-s3-{}.log", test_id));
     let _ = fs::remove_dir_all(coord_data);

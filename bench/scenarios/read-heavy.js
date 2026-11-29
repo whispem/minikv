@@ -6,7 +6,7 @@ const readSuccess = new Rate('read_success');
 const readLatency = new Trend('read_latency');
 const writeSuccess = new Rate('write_success');
 
-const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:5000';
+const BASE_URL = __ENV.BASE_URL || 'http://127.0.0.1:8000';
 const OBJECT_SIZE = parseInt(__ENV.OBJECT_SIZE || '1048576');
 const KEY_COUNT = parseInt(__ENV.KEY_COUNT || '1000');
 const READ_RATIO = 0.9;

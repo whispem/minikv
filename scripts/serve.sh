@@ -22,14 +22,14 @@ mkdir -p data/vol{1..${NUM_VOLUMES}}-{data,wal}
 # Start coordinators
 echo "Starting coordinators..."
 for i in $(seq 1 ${NUM_COORDS}); do
-    COORD_HTTP=$((5000 + (i-1)*2))
-    COORD_GRPC=$((5001 + (i-1)*2))
+    COORD_HTTP=$((8000 + (i-1)*2))
+    COORD_GRPC=$((8001 + (i-1)*2))
     
     # Build peers
     PEERS=""
     for j in $(seq 1 ${NUM_COORDS}); do
         if [ $j -ne $i ]; then
-            PEER_GRPC=$((5001 + (j-1)*2))
+            PEER_GRPC=$((8001 + (j-1)*2))
             if [ -z "$PEERS" ]; then
                 PEERS="127.0.0.1:$PEER_GRPC"
             else
@@ -54,7 +54,7 @@ sleep 2
 
 COORDINATORS=""
 for i in $(seq 1 ${NUM_COORDS}); do
-    COORDINATORS="${COORDINATORS:+$COORDINATORS,}http://127.0.0.1:$((5000 + (i-1)*2))"
+    COORDINATORS="${COORDINATORS:+$COORDINATORS,}http://127.0.0.1:$((8000 + (i-1)*2))"
 done
 
 # Start volumes
@@ -78,7 +78,7 @@ done
 echo ""
 echo "Cluster started!"
 echo ""
-echo "Coordinator: http://127.0.0.1:5000"
+echo "Coordinator: http://127.0.0.1:8000"
 echo "Logs: ./data/*.log"
 echo ""
 echo "Press Ctrl+C to stop all processes"

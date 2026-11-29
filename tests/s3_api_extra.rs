@@ -21,15 +21,6 @@ fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String)
     let coord_data = format!("coord-s3extra-data-{}", test_id);
     let _ = fs::remove_dir_all(&coord_data);
     let _ = fs::create_dir_all(&coord_data);
-    let config_path = format!("/tmp/minikv-config-{}.toml", test_id);
-    fs::write(
-        &config_path,
-        format!(
-            "node_id = 'coord-s3extra-{}'\nrole = 'coordinator'\nreplicas = 1\n",
-            test_id
-        ),
-    )
-    .expect("Failed to write config.toml");
     let mut cmd = Command::new(coord_bin);
     cmd.args([
         "serve",
@@ -41,14 +32,15 @@ fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String)
         &format!("127.0.0.1:{}", grpc_port),
         "--db",
         &coord_data,
+        "--replicas",
+        "1",
     ]);
     cmd.env_clear();
     for (key, value) in std::env::vars() {
-        if key != "MINIKV_CONFIG" && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
+        if !key.starts_with("MINIKV_") && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
             cmd.env(&key, &value);
         }
     }
-    cmd.env("MINIKV_CONFIG", &config_path);
     cmd.env("RUST_LOG", "debug");
     cmd.env("RUST_BACKTRACE", "1");
     let log_path = format!("coord-s3extra-{}.log", test_id);
@@ -99,7 +91,7 @@ fn start_volume(
     cmd.stderr(Stdio::from(log_err));
     cmd.env_clear();
     for (key, value) in std::env::vars() {
-        if key != "MINIKV_CONFIG" && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
+        if !key.starts_with("MINIKV_") && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
             cmd.env(&key, &value);
         }
     }
@@ -163,7 +155,6 @@ async fn test_s3_404() {
     let _ = coord.wait();
     let _ = volume.kill();
     let _ = volume.wait();
-    let _ = fs::remove_file(format!("/tmp/minikv-config-{}.toml", test_id));
     let _ = fs::remove_file(format!("coord-s3extra-{}.log", test_id));
     let _ = fs::remove_file(format!("vol-s3extra-{}.log", test_id));
     let _ = fs::remove_dir_all(&coord_data);
@@ -205,7 +196,6 @@ async fn test_s3_overwrite() {
     let _ = coord.wait();
     let _ = volume.kill();
     let _ = volume.wait();
-    let _ = fs::remove_file(format!("/tmp/minikv-config-{}.toml", test_id));
     let _ = fs::remove_file(format!("coord-s3extra-{}.log", test_id));
     let _ = fs::remove_file(format!("vol-s3extra-{}.log", test_id));
     let _ = fs::remove_dir_all(&coord_data);
@@ -248,7 +238,6 @@ async fn test_s3_multiple_objects() {
     let _ = coord.wait();
     let _ = volume.kill();
     let _ = volume.wait();
-    let _ = fs::remove_file(format!("/tmp/minikv-config-{}.toml", test_id));
     let _ = fs::remove_file(format!("coord-s3extra-{}.log", test_id));
     let _ = fs::remove_file(format!("vol-s3extra-{}.log", test_id));
     let _ = fs::remove_dir_all(&coord_data);

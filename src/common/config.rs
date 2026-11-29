@@ -4,16 +4,32 @@
 //! the `[coordinator]` section: see [`CoordinatorConfig`]. `minikv-volume`
 //! takes its settings from its command line.
 
+/// Default HTTP address of a coordinator.
+pub const DEFAULT_COORDINATOR_HTTP_ADDR: &str = "0.0.0.0:8000";
+
+/// Default gRPC address of a coordinator.
+pub const DEFAULT_COORDINATOR_GRPC_ADDR: &str = "0.0.0.0:8001";
+
+/// Default data directory of a coordinator.
+pub const DEFAULT_COORDINATOR_DB_PATH: &str = "./coord-data";
+
+/// Default number of volumes that store each value.
+pub const DEFAULT_REPLICAS: usize = 3;
+
+/// Coordinator that the CLI reaches without `--coordinator`: one started with
+/// its default address.
+pub const DEFAULT_COORDINATOR_URL: &str = "http://localhost:8000";
+
 impl Config {
     /// Reads `config.toml`, then `config.local.toml` (both optional, in the
     /// working directory), then the environment variables whose names start
-    /// with `MINIKV_`. Panics when the result is not a valid configuration.
+    /// with `MINIKV_`. Each source replaces the values of the ones before it.
+    /// Panics when the result is not a valid configuration.
     ///
-    /// The environment uses `_` both after the prefix and between nested
-    /// keys, so it can only set keys whose names contain no `_`: `MINIKV_ROLE`
-    /// sets `role` and `MINIKV_COORDINATOR_REPLICAS` sets
-    /// `coordinator.replicas`, but `MINIKV_NODE_ID` sets `node.id`, not
-    /// `node_id`.
+    /// In the environment, `__` separates the levels of a key, and its names
+    /// keep their `_`: `MINIKV_NODE_ID` sets `node_id`, and
+    /// `MINIKV_COORDINATOR__BIND_ADDR` sets `coordinator.bind_addr`.
+    /// `MINIKV_COORDINATOR__PEERS` takes a comma-separated list.
     pub fn load() -> Self {
         Self::builder()
             .build()
@@ -27,11 +43,34 @@ impl Config {
         Self::builder().build()?.try_deserialize()
     }
 
+    /// Reads the `[coordinator]` section from the same sources as
+    /// [`Config::load`], without requiring the rest of the format: this is
+    /// what `minikv-coord` applies. Returns `None` when no source sets any key
+    /// of the section, and an error when a value is not valid.
+    pub fn try_load_coordinator()
+    -> std::result::Result<Option<CoordinatorConfig>, config::ConfigError> {
+        match Self::builder()
+            .build()?
+            .get::<CoordinatorConfig>("coordinator")
+        {
+            Ok(coordinator) => Ok(Some(coordinator)),
+            Err(config::ConfigError::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn builder() -> config::ConfigBuilder<config::builder::DefaultState> {
         config::Config::builder()
             .add_source(config::File::with_name("config.toml").required(false))
             .add_source(config::File::with_name("config.local.toml").required(false))
-            .add_source(config::Environment::with_prefix("MINIKV").separator("_"))
+            .add_source(
+                config::Environment::with_prefix("MINIKV")
+                    .prefix_separator("_")
+                    .separator("__")
+                    .list_separator(",")
+                    .with_list_parse_key("coordinator.peers")
+                    .try_parsing(true),
+            )
     }
 }
 
@@ -79,15 +118,19 @@ pub enum NodeRole {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoordinatorConfig {
     /// HTTP API.
+    #[serde(default = "default_bind_addr")]
     pub bind_addr: SocketAddr,
 
     /// gRPC, between the nodes.
+    #[serde(default = "default_grpc_addr")]
     pub grpc_addr: SocketAddr,
 
     /// Metadata, Raft log, vector index and audit log.
+    #[serde(default = "default_db_path")]
     pub db_path: PathBuf,
 
     /// gRPC addresses of the other coordinators.
+    #[serde(default)]
     pub peers: Vec<String>,
 
     /// Number of volumes that store each value.
@@ -123,8 +166,17 @@ pub struct CoordinatorConfig {
     pub tls_key_path: Option<String>,
 }
 
+fn default_bind_addr() -> SocketAddr {
+    DEFAULT_COORDINATOR_HTTP_ADDR.parse().unwrap()
+}
+fn default_grpc_addr() -> SocketAddr {
+    DEFAULT_COORDINATOR_GRPC_ADDR.parse().unwrap()
+}
+fn default_db_path() -> PathBuf {
+    PathBuf::from(DEFAULT_COORDINATOR_DB_PATH)
+}
 fn default_replicas() -> usize {
-    3
+    DEFAULT_REPLICAS
 }
 fn default_election_timeout() -> u64 {
     300
@@ -142,9 +194,9 @@ fn default_num_shards() -> u64 {
 impl Default for CoordinatorConfig {
     fn default() -> Self {
         Self {
-            bind_addr: "0.0.0.0:8000".parse().unwrap(),
-            grpc_addr: "0.0.0.0:8001".parse().unwrap(),
-            db_path: PathBuf::from("./coord-data"),
+            bind_addr: default_bind_addr(),
+            grpc_addr: default_grpc_addr(),
+            db_path: default_db_path(),
             peers: vec![],
             replicas: default_replicas(),
             election_timeout_ms: default_election_timeout(),
@@ -234,7 +286,7 @@ impl Default for VolumeConfig {
             grpc_addr: "0.0.0.0:6001".parse().unwrap(),
             data_path: PathBuf::from("./vol-data"),
             wal_path: PathBuf::from("./vol-wal"),
-            coordinators: vec!["http://localhost:8000".to_string()],
+            coordinators: vec![DEFAULT_COORDINATOR_URL.to_string()],
             max_blob_size: default_max_blob_size(),
             compaction_interval_secs: default_compaction_interval(),
             compaction_threshold: default_compaction_threshold(),
@@ -310,5 +362,28 @@ impl Config {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_coordinator_url_reaches_the_default_coordinator_address() {
+        let address: SocketAddr = DEFAULT_COORDINATOR_HTTP_ADDR.parse().unwrap();
+        let url = reqwest::Url::parse(DEFAULT_COORDINATOR_URL).unwrap();
+        assert_eq!(url.port(), Some(address.port()));
+    }
+
+    #[test]
+    fn the_defaults_of_a_missing_setting_are_the_defaults_of_the_flags() {
+        let section: CoordinatorConfig = serde_json::from_str("{}").unwrap();
+        let default = CoordinatorConfig::default();
+        assert_eq!(section.bind_addr, default.bind_addr);
+        assert_eq!(section.grpc_addr, default.grpc_addr);
+        assert_eq!(section.db_path, default.db_path);
+        assert_eq!(section.peers, default.peers);
+        assert_eq!(section.replicas, default.replicas);
     }
 }

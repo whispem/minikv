@@ -289,8 +289,9 @@ impl TimeseriesEngine {
     }
 
     /// Adds the points of `series` to the blocks of their hours, next to the
-    /// points already there. Points with the same timestamp are all kept, in
-    /// the order they were written.
+    /// points already there. A series holds one point per timestamp: a point
+    /// replaces the one already stored at its timestamp, and within `series`,
+    /// the last point given for a timestamp is kept.
     pub fn write(&self, series: &TimeSeries) -> Result<()> {
         if series.points.is_empty() {
             return Ok(());
@@ -316,8 +317,9 @@ impl TimeseriesEngine {
                     None => Vec::new(),
                 };
                 points.extend(new_points);
-                // A stable sort: equal timestamps keep their write order.
+                // Stable: the last point of a timestamp is its latest write.
                 points.sort_by_key(|point| point.timestamp);
+                let points = last_point_per_timestamp(points);
                 blocks.push((hour, self.compress_points(&points)?));
             }
             data.entry(series_key.clone()).or_default().extend(blocks);
@@ -704,6 +706,19 @@ pub fn get_timeseries_engine()
     if guard.is_some() { Some(guard) } else { None }
 }
 
+/// Keeps, among the points of each timestamp, the last one. `points` is
+/// sorted by timestamp.
+fn last_point_per_timestamp(points: Vec<DataPoint>) -> Vec<DataPoint> {
+    let mut kept: Vec<DataPoint> = Vec::with_capacity(points.len());
+    for point in points {
+        match kept.last_mut() {
+            Some(last) if last.timestamp == point.timestamp => *last = point,
+            _ => kept.push(point),
+        }
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -870,7 +885,7 @@ mod tests {
     }
 
     #[test]
-    fn points_come_back_in_time_order_and_equal_timestamps_are_kept() {
+    fn points_come_back_in_time_order_and_a_later_write_replaces_a_timestamp() {
         let engine = TimeseriesEngine::new(TimeseriesConfig::default());
         engine
             .write(&series("cpu", &[(H + 30 * MIN, 1.0), (H + 10 * MIN, 2.0)]))
@@ -882,12 +897,36 @@ mod tests {
         assert_eq!(
             read(&engine, "cpu", H, H + HOUR),
             [
-                (H + 10 * MIN, 2.0),
                 (H + 10 * MIN, 3.0),
                 (H + 20 * MIN, 4.0),
-                (H + 30 * MIN, 1.0),
+                (H + 30 * MIN, 1.0)
             ]
         );
+        assert_eq!(engine.stats().total_points, 3);
+    }
+
+    #[test]
+    fn writing_the_same_points_again_changes_nothing() {
+        let engine = TimeseriesEngine::new(TimeseriesConfig::default());
+        let points = series("cpu", &[(H + 10 * MIN, 1.0), (H + 70 * MIN, 2.0)]);
+        engine.write(&points).unwrap();
+        engine.write(&points).unwrap();
+
+        assert_eq!(
+            read(&engine, "cpu", H, H + 2 * HOUR),
+            [(H + 10 * MIN, 1.0), (H + 70 * MIN, 2.0)]
+        );
+        assert_eq!(engine.stats().total_points, 2);
+    }
+
+    #[test]
+    fn within_one_write_the_last_point_of_a_timestamp_is_kept() {
+        let engine = TimeseriesEngine::new(TimeseriesConfig::default());
+        engine
+            .write(&series("cpu", &[(H + 10 * MIN, 1.0), (H + 10 * MIN, 2.0)]))
+            .unwrap();
+
+        assert_eq!(read(&engine, "cpu", H, H + HOUR), [(H + 10 * MIN, 2.0)]);
     }
 
     #[test]
