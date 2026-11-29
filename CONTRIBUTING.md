@@ -15,7 +15,7 @@ Issues: https://github.com/whispem/minikv/issues
 
 Prerequisites:
 
-- Rust 1.81 or newer
+- Rust 1.88 or newer
 - The Protocol Buffers compiler (`protoc`): `brew install protobuf` on macOS, `sudo apt-get install protobuf-compiler` on Debian/Ubuntu
 - A C/C++ toolchain, because RocksDB is built from source: Xcode Command Line Tools on macOS, `build-essential` and `clang` on Debian/Ubuntu
 

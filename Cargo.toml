@@ -8,7 +8,7 @@ license = "MIT"
 repository = "https://github.com/whispem/minikv"
 keywords = ["distributed", "kv-store", "raft", "consensus", "storage"]
 categories = ["database-implementations", "network-programming"]
-rust-version = "1.81"
+rust-version = "1.88"
 
 [dependencies]
 # Persistent storage backends
@@ -22,7 +22,7 @@ prost = "0.13"
 axum = { version = "0.7", features = ["ws"] }
 tower = { version = "0.5", features = ["util", "timeout"] }
 # Metadata store
-rocksdb = "0.22"
+rocksdb = "0.25"
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

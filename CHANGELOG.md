@@ -9,7 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- No unreleased entries yet.
+### Changed
+
+- RocksDB 0.25 (bundled RocksDB 11.8.1) replaces RocksDB 0.22 (RocksDB 8.10), which does not build with GCC 15, the compiler of Ubuntu 26.04 and other recent distributions.
+- minikv now requires Rust 1.88 or newer, the minimum of RocksDB 0.25 (was 1.81).
+
+### Removed
+
+- The `hex` and `tower-http` dependencies, which no code used.
 
 ---
 
