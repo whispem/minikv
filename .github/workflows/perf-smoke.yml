@@ -12,7 +12,7 @@ on:
 jobs:
   perf-smoke:
     name: Performance Smoke Test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Disabled until 2PC implementation complete
     if: false
