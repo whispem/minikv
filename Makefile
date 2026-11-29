@@ -1,4 +1,4 @@
-.PHONY: help build test ci smoke integration bench benchmark proto fmt fmt-check clippy docs pre-commit release-preflight release-preflight-full serve run-coord run-volume docker-build docker-up docker-down docker-logs otel-up otel-down bench-all bench-write bench-read clean
+.PHONY: help build test ci smoke integration bench benchmark proto fmt fmt-check clippy docs doc-check pre-commit release-preflight release-preflight-full serve run-coord run-volume docker-build docker-up docker-down docker-logs otel-up otel-down bench-all bench-write bench-read clean
 
 help:
 	@echo "minikv - Makefile targets:"
@@ -6,7 +6,7 @@ help:
 	@echo "Build & Test:"
 	@echo "  make build        - Build release binaries (release mode)"
 	@echo "  make test         - Run all unit and integration tests (starts a coordinator on port 8000)"
-	@echo "  make ci           - Run the same checks as GitHub CI: fmt, clippy, build, tests"
+	@echo "  make ci           - Run the same checks as GitHub CI: fmt, clippy, docs, build, tests"
 	@echo "  make smoke        - Run the end-to-end cluster test (3 coordinators + 3 volumes)"
 	@echo "  make integration  - Run integration tests for cluster features"
 	@echo "  make bench        - Run Criterion benchmarks for performance"
@@ -18,6 +18,7 @@ help:
 	@echo "  make fmt-check    - Check formatting without changing files"
 	@echo "  make clippy       - Run Rust lints"
 	@echo "  make docs         - Generate Rust documentation"
+	@echo "  make doc-check    - Fail on rustdoc warnings, as GitHub CI does"
 	@echo "  make pre-commit   - Run all checks before commit"
 	@echo "  make release-preflight      - Run fast GA preflight checks"
 	@echo "  make release-preflight-full - Run full GA preflight checks"
@@ -59,7 +60,7 @@ test:
 	{ kill $$COORD && wait $$COORD; } 2>/dev/null; \
 	exit $$STATUS
 
-ci: fmt-check clippy build test
+ci: fmt-check clippy doc-check build test
 
 smoke:
 	cargo test --release --test distributed_cluster -- --nocapture
@@ -87,6 +88,9 @@ clippy:
 
 docs:
 	cargo doc --no-deps --open
+
+doc-check:
+	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
 
 pre-commit: fmt clippy test
 	@echo "✓ Pre-commit checks passed!"

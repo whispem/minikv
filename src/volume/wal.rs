@@ -1,7 +1,7 @@
 //! Write-Ahead Log (WAL) implementation
 //!
 //! Ensures durability by writing operations to a log before applying them.
-//! WAL format: [MAGIC][SEQUENCE][OP][KEY_LEN][VALUE_LEN][KEY][VALUE][CRC32]
+//! WAL format: `[MAGIC][SEQUENCE][OP][KEY_LEN][VALUE_LEN][KEY][VALUE][CRC32]`
 //!
 //! This module provides append-only logging for all write and delete operations.
 //! On recovery, the log is replayed to restore the latest state.
