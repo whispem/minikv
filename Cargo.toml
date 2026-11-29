@@ -21,7 +21,6 @@ prost = "0.13"
 # HTTP server (public API)
 axum = { version = "0.7", features = ["ws"] }
 tower = { version = "0.5", features = ["util", "timeout"] }
-tower-http = { version = "0.5", features = ["limit", "trace"] }
 # Metadata store
 rocksdb = "0.22"
 # Serialization
@@ -48,7 +47,6 @@ chrono = { version = "0.4", features = ["serde"] }
 percent-encoding = "2.3"
 # Byte utilities
 bytes = "1.11"
-hex = "0.4"
 # HTTP client (for volume pull operations)
 reqwest = { version = "0.12", features = ["stream"] }
 tokio-stream = "0.1"
