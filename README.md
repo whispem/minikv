@@ -7,6 +7,17 @@ Distributed key-value and object store in Rust, with Raft-replicated metadata, t
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/whispem/minikv/actions/workflows/ci.yml/badge.svg)](https://github.com/whispem/minikv/actions/workflows/ci.yml)
 
+## v2.0.2
+
+v2.0.2 is a maintenance release:
+
+- minikv builds with GCC 15, the compiler of Ubuntu 26.04 and other recent distributions (RocksDB 0.25), uses the Rust 2024 edition, and requires Rust 1.88 or newer.
+- The coordinators listen on port 8000 (HTTP) and 8001 (gRPC) by default, and the CLI, the scripts, Docker and docker-compose use the same ports.
+- `minikv-coord` gives priority to its flags, then to the `MINIKV_COORDINATOR__*` variables, then to its configuration files, and stops on an invalid value.
+- A time series holds one point per timestamp: writing the same points again no longer doubles them.
+
+Some of these changes break existing setups: see the [CHANGELOG](CHANGELOG.md).
+
 ## v2.0.1
 
 v2.0.1 is a correction release. Where 2.0.0 reported work that it did not do, minikv now fails explicitly:

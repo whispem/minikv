@@ -1,6 +1,6 @@
-# Test Scenarios - minikv v2.0.1
+# Test Scenarios - minikv v2.0.2
 
-This document defines manual validation scenarios for minikv v2.0.1. Each scenario gives its context, its steps, its success criteria, and the automated test that covers it when there is one.
+This document defines manual validation scenarios for minikv v2.0.2. Each scenario gives its context, its steps, its success criteria, and the automated test that covers it when there is one.
 
 Unless a scenario says otherwise, start a local cluster with:
 
@@ -267,7 +267,7 @@ Success criteria:
 - Pods reach a ready state and coordinators elect a leader.
 - Volumes register themselves with every coordinator.
 
-Known limitations, which make this scenario fail in 2.0.1: the Helm chart passes none of the settings that the images need, so the containers exit at startup. No operator exists: `MiniKVController` in `src/common/k8s_operator.rs` fails with "not implemented", so nothing reconciles the CRD.
+Known limitations, which make this scenario fail in 2.0.2: the Helm chart passes none of the settings that the images need, so the containers exit at startup. No operator exists: `MiniKVController` in `src/common/k8s_operator.rs` fails with "not implemented", so nothing reconciles the CRD.
 
 ## Modules Not Yet Enforced on the HTTP API
 

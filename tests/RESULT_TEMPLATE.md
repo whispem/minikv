@@ -1,4 +1,4 @@
-# Professional Test Report Template - minikv v2.0.1
+# Professional Test Report Template - minikv v2.0.2
 
 Use this template to record results for each manual scenario execution.
 Complete all sections to ensure traceability and reproducibility.
@@ -89,7 +89,7 @@ Complete all sections to ensure traceability and reproducibility.
 - [ ] `/watch/sse` validated
 - [ ] Event payload and ordering validated
 
-### Not Implemented in 2.0.1
+### Not Implemented in 2.0.2
 
 Nothing to validate: the Kubernetes operator, geo routing, data tiering, io_uring, and the verify, repair, compact, scale, backup and restore operations.
 

@@ -1,6 +1,6 @@
 [package]
 name = "minikv"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 authors = ["Em' <whispem@users.noreply.github.com>"]
 description = "Distributed key-value and object store with Raft-replicated metadata, two-phase commit to volume servers, and write-ahead logs."

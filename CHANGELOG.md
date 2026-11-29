@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- No unreleased entries yet.
+
+---
+
+## [2.0.2] - 2026-11-29
+
+A maintenance release: minikv builds again on recent Linux distributions, and the configuration and ports that did not agree now do.
+
 ### Changed
 
 - RocksDB 0.25 (bundled RocksDB 11.8.1) replaces RocksDB 0.22 (RocksDB 8.10), which does not build with GCC 15, the compiler of Ubuntu 26.04 and other recent distributions.

@@ -1,7 +1,7 @@
 groups:
   - name: minikv-slo
     interval: 30s
-    # minikv 2.0.1 exports no latency histogram and no error counter (see the
+    # minikv 2.0.2 exports no latency histogram and no error counter (see the
     # families of GET /metrics), so there is no latency or error-rate alert.
     rules:
       - alert: MinikvNoHealthyVolumes

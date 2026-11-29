@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs `minikv verify` against a coordinator.
 #
-# verify is not implemented in minikv 2.0.1 (planned for 2.1.0): the command
+# verify is not implemented in minikv 2.0.2 (planned for 2.1.0): the command
 # says so and exits with status 1, and so does this script.
 
 set -euo pipefail
