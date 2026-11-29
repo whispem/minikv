@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use crate::common::auth::{Role, KEY_STORE};
-use crate::common::{AuditEventType, AUDIT_LOGGER};
+use crate::common::auth::{KEY_STORE, Role};
+use crate::common::{AUDIT_LOGGER, AuditEventType};
 use async_stream::stream;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use once_cell::sync::{Lazy, OnceCell};
@@ -28,8 +28,8 @@ pub struct KeyChangeEvent {
     pub timestamp: i64,
 }
 
-pub async fn watch_sse(
-) -> Sse<impl futures_util::Stream<Item = Result<axum::response::sse::Event, Infallible>>> {
+pub async fn watch_sse()
+-> Sse<impl futures_util::Stream<Item = Result<axum::response::sse::Event, Infallible>>> {
     let mut rx = WATCH_CHANNEL.subscribe();
     let stream = stream! {
         while let Ok(event) = rx.recv().await {
@@ -189,11 +189,11 @@ async fn admin_scale() -> Response {
 }
 
 use axum::{
+    Router,
     body::Bytes,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    Router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -218,10 +218,10 @@ impl IntoResponse for ObjectError {
             ObjectError::Metadata(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let mut response = (status, self.to_string()).into_response();
-        if let ObjectError::NotLeader(Some(leader)) = &self {
-            if let Ok(value) = axum::http::HeaderValue::from_str(leader) {
-                response.headers_mut().insert("x-minikv-leader", value);
-            }
+        if let ObjectError::NotLeader(Some(leader)) = &self
+            && let Ok(value) = axum::http::HeaderValue::from_str(leader)
+        {
+            response.headers_mut().insert("x-minikv-leader", value);
         }
         response
     }
@@ -984,7 +984,7 @@ async fn range_query(
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("list_keys error: {}", e),
-            )
+            );
         }
     };
     let mut filtered: Vec<String> = keys

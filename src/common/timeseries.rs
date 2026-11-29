@@ -698,14 +698,10 @@ pub fn init_timeseries(config: TimeseriesConfig) {
     *guard = Some(engine);
 }
 
-pub fn get_timeseries_engine(
-) -> Option<std::sync::RwLockReadGuard<'static, Option<TimeseriesEngine>>> {
+pub fn get_timeseries_engine()
+-> Option<std::sync::RwLockReadGuard<'static, Option<TimeseriesEngine>>> {
     let guard = TIMESERIES_ENGINE.read().ok()?;
-    if guard.is_some() {
-        Some(guard)
-    } else {
-        None
-    }
+    if guard.is_some() { Some(guard) } else { None }
 }
 
 #[cfg(test)]

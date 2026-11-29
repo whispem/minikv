@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "rocksdb")]
-use rocksdb::{Options, DB};
+use rocksdb::{DB, Options};
 #[cfg(feature = "sled")]
 use sled;
 

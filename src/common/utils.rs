@@ -1,6 +1,6 @@
 //! Common utilities for encoding, formatting, and tracing.
 
-use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,7 +67,7 @@ pub fn parse_duration(s: &str) -> crate::Result<std::time::Duration> {
             return Err(crate::Error::InvalidConfig(format!(
                 "unknown duration unit: {}",
                 unit
-            )))
+            )));
         }
     };
 

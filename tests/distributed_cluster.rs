@@ -217,10 +217,10 @@ impl Cluster {
             let mut views = Vec::new();
             for &i in candidates {
                 let status = self.status(i).await;
-                if let Some(status) = &status {
-                    if status["is_leader"] == Value::Bool(true) {
-                        leaders.push(i);
-                    }
+                if let Some(status) = &status
+                    && status["is_leader"] == Value::Bool(true)
+                {
+                    leaders.push(i);
                 }
                 views.push(status.and_then(|s| s["leader"].as_str().map(String::from)));
             }

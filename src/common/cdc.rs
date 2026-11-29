@@ -440,10 +440,10 @@ impl CDCManager {
             return false;
         }
 
-        if let Some(ref prefix) = self.config.filter_key_prefix {
-            if !event.key.starts_with(prefix) {
-                return false;
-            }
+        if let Some(ref prefix) = self.config.filter_key_prefix
+            && !event.key.starts_with(prefix)
+        {
+            return false;
         }
 
         true
@@ -622,11 +622,7 @@ pub fn init_cdc(config: CDCConfig) -> mpsc::Receiver<CDCEvent> {
 
 pub fn get_cdc_manager() -> Option<std::sync::RwLockReadGuard<'static, Option<CDCManager>>> {
     let guard = CDC_MANAGER.read().unwrap();
-    if guard.is_some() {
-        Some(guard)
-    } else {
-        None
-    }
+    if guard.is_some() { Some(guard) } else { None }
 }
 
 #[cfg(test)]

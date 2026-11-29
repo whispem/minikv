@@ -1,6 +1,6 @@
 use crate::common::NodeState;
 use crate::coordinator::metadata::{MetadataStore, VolumeMetadata};
-use crate::coordinator::objects::{now_ms, ObjectError, ObjectStore};
+use crate::coordinator::objects::{ObjectError, ObjectStore, now_ms};
 use crate::coordinator::raft_node::RaftNode;
 use crate::proto::coordinator_internal_server::{CoordinatorInternal, CoordinatorInternalServer};
 use crate::proto::*;

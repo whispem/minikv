@@ -382,14 +382,10 @@ pub fn init_replication(config: ReplicationConfig) -> mpsc::Receiver<Replication
     rx
 }
 
-pub fn get_replication_manager(
-) -> Option<std::sync::RwLockReadGuard<'static, Option<ReplicationManager>>> {
+pub fn get_replication_manager()
+-> Option<std::sync::RwLockReadGuard<'static, Option<ReplicationManager>>> {
     let guard = REPLICATION_MANAGER.read().unwrap();
-    if guard.is_some() {
-        Some(guard)
-    } else {
-        None
-    }
+    if guard.is_some() { Some(guard) } else { None }
 }
 
 #[cfg(test)]

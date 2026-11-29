@@ -6,7 +6,7 @@ use minikv::common::{Config, CoordinatorConfig, NodeRole};
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use support::{free_port, Process, COORD_BIN};
+use support::{COORD_BIN, Process, free_port};
 
 #[test]
 fn the_example_file_loads() {

@@ -1,5 +1,5 @@
-use crate::common::raft::{AppendRequest, AppendResponse, LogEntry, VoteRequest, VoteResponse};
 use crate::common::Result;
+use crate::common::raft::{AppendRequest, AppendResponse, LogEntry, VoteRequest, VoteResponse};
 use crate::coordinator::raft_rpc_client::{self, PeerClient};
 use crate::coordinator::raft_storage::{HardState, RaftStorage};
 use futures_util::future::join_all;
@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tokio::sync::{watch, Notify};
+use tokio::sync::{Notify, watch};
 use tokio::time::MissedTickBehavior;
 
 const MAX_BATCH: usize = 256;
@@ -233,10 +233,10 @@ impl RaftNode {
 
     pub fn step_down(&self, new_term: u64, leader_id: Option<String>) {
         let mut st = self.state.lock().unwrap();
-        if Self::become_follower(&mut st, new_term, leader_id) {
-            if let Err(e) = self.persist_state(&st) {
-                tracing::error!("Cannot persist raft state: {}", e);
-            }
+        if Self::become_follower(&mut st, new_term, leader_id)
+            && let Err(e) = self.persist_state(&st)
+        {
+            tracing::error!("Cannot persist raft state: {}", e);
         }
         st.last_contact = Instant::now();
     }
@@ -264,11 +264,9 @@ impl RaftNode {
                 granted = true;
             }
         }
-        if dirty {
-            if let Err(e) = self.persist_state(&st) {
-                tracing::error!("Cannot persist raft state, vote refused: {}", e);
-                granted = false;
-            }
+        if dirty && let Err(e) = self.persist_state(&st) {
+            tracing::error!("Cannot persist raft state, vote refused: {}", e);
+            granted = false;
         }
         VoteResponse {
             term: st.term,
@@ -296,11 +294,10 @@ impl RaftNode {
         }
         if (req.term > st.term || st.role != RaftRole::Follower)
             && Self::become_follower(&mut st, req.term, None)
+            && let Err(e) = self.persist_state(&st)
         {
-            if let Err(e) = self.persist_state(&st) {
-                tracing::error!("Cannot persist raft state: {}", e);
-                return (reject(st.term, 0), false);
-            }
+            tracing::error!("Cannot persist raft state: {}", e);
+            return (reject(st.term, 0), false);
         }
         st.leader_id = Some(req.leader_id.clone());
         st.last_contact = Instant::now();
@@ -478,10 +475,10 @@ impl RaftNode {
 
     async fn remote_read_index(&self) -> Result<u64> {
         let hint = self.leader_hint.lock().unwrap().clone();
-        if let Some(peer) = hint {
-            if let Some(index) = self.ask_read_index(&peer).await {
-                return Ok(index);
-            }
+        if let Some(peer) = hint
+            && let Some(index) = self.ask_read_index(&peer).await
+        {
+            return Ok(index);
         }
         let peers = self.get_peers();
         let answers = join_all(peers.iter().map(|peer| async move {
@@ -575,10 +572,10 @@ impl RaftNode {
             let apply = self.apply_fn.lock().unwrap().clone();
             let mut last = from;
             for entry in &batch {
-                if let Some(apply) = &apply {
-                    if !entry.data.is_empty() {
-                        apply(&entry.data);
-                    }
+                if let Some(apply) = &apply
+                    && !entry.data.is_empty()
+                {
+                    apply(&entry.data);
                 }
                 last = entry.index;
             }

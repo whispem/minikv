@@ -73,10 +73,10 @@ impl AuditLogger {
 
     pub fn log(&self, entry: AuditEntry) {
         let line = serde_json::to_string(&entry).unwrap_or_else(|_| "{}".to_string());
-        if let Some(file) = &self.file {
-            if let Ok(mut f) = file.lock() {
-                let _ = writeln!(f, "{}", line);
-            }
+        if let Some(file) = &self.file
+            && let Ok(mut f) = file.lock()
+        {
+            let _ = writeln!(f, "{}", line);
         }
         if self.to_stdout {
             println!("[AUDIT] {}", line);

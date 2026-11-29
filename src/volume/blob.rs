@@ -20,7 +20,7 @@
 //! Compaction is not implemented: [`BlobStore::compact`] fails, and the
 //! segments and the WAL only grow.
 
-use crate::common::{blake3_hash, Result, WalSyncPolicy};
+use crate::common::{Result, WalSyncPolicy, blake3_hash};
 use crate::ops::NotImplemented;
 use crate::volume::index::{BlobLocation, Index};
 use crate::volume::wal::{Wal, WalEntry, WalOp};
@@ -201,12 +201,11 @@ impl BlobStore {
             match Index::load_snapshot(&snapshot_path) {
                 Ok(snapshot) => {
                     for (key, saved) in snapshot.iter() {
-                        if let Some(Some(location)) = state.get_mut(key) {
-                            if location.segment() == saved.segment()
-                                && location.offset == saved.offset
-                            {
-                                location.expires_at = saved.expires_at;
-                            }
+                        if let Some(Some(location)) = state.get_mut(key)
+                            && location.segment() == saved.segment()
+                            && location.offset == saved.offset
+                        {
+                            location.expires_at = saved.expires_at;
                         }
                     }
                 }
@@ -333,15 +332,15 @@ impl BlobStore {
     }
 
     pub fn get_ttl(&self, key: &str) -> Option<u64> {
-        if let Some(loc) = self.index.get(key) {
-            if let Some(expires_at) = loc.expires_at {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis() as u64;
-                if now < expires_at {
-                    return Some(expires_at - now);
-                }
+        if let Some(loc) = self.index.get(key)
+            && let Some(expires_at) = loc.expires_at
+        {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+            if now < expires_at {
+                return Some(expires_at - now);
             }
         }
         None
@@ -657,7 +656,7 @@ fn bloom_key(key: &str) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::{tempdir, TempDir};
+    use tempfile::{TempDir, tempdir};
 
     fn open(dir: &TempDir) -> BlobStore {
         BlobStore::open(

@@ -1,13 +1,13 @@
-use axum_server::tls_rustls::{bind_rustls, RustlsConfig};
+use axum_server::tls_rustls::{RustlsConfig, bind_rustls};
 use std::future::IntoFuture;
 
 use crate::common::{CoordinatorConfig, Result};
 use crate::coordinator::grpc::CoordGrpcService;
-use crate::coordinator::http::{create_router, CoordState};
+use crate::coordinator::http::{CoordState, create_router};
 use crate::coordinator::metadata::MetadataStore;
 use crate::coordinator::objects::ObjectStore;
 use crate::coordinator::placement::PlacementManager;
-use crate::coordinator::raft_node::{start_raft_tasks, RaftNode};
+use crate::coordinator::raft_node::{RaftNode, start_raft_tasks};
 use crate::coordinator::state;
 use std::sync::{Arc, Mutex};
 

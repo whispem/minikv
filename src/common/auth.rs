@@ -1,11 +1,11 @@
 //! Authentication and authorization with API keys, JWT, and RBAC.
 
 use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng},
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use once_cell::sync::Lazy;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -142,7 +142,7 @@ impl KeyStore {
         expires_in: Option<Duration>,
     ) -> Result<(String, String), AuthError> {
         let mut rng = rand::thread_rng();
-        let random_bytes: [u8; API_KEY_LENGTH] = rng.gen();
+        let random_bytes: [u8; API_KEY_LENGTH] = rng.r#gen();
         let key_suffix = URL_SAFE_NO_PAD.encode(random_bytes);
         let plaintext_key = format!("{}{}", API_KEY_PREFIX, key_suffix);
 
@@ -193,25 +193,24 @@ impl KeyStore {
 
         let keys = self.keys.read().unwrap();
         for api_key in keys.values() {
-            if let Ok(parsed_hash) = PasswordHash::new(&api_key.key_hash) {
-                if self
+            if let Ok(parsed_hash) = PasswordHash::new(&api_key.key_hash)
+                && self
                     .argon2
                     .verify_password(key.as_bytes(), &parsed_hash)
                     .is_ok()
-                {
-                    if !api_key.active {
-                        return AuthResult::Invalid("Key is disabled".to_string());
-                    }
-                    if api_key.is_expired() {
-                        return AuthResult::Expired;
-                    }
-
-                    return AuthResult::Ok(AuthContext {
-                        key_id: api_key.id.clone(),
-                        tenant: api_key.tenant.clone(),
-                        role: api_key.role,
-                    });
+            {
+                if !api_key.active {
+                    return AuthResult::Invalid("Key is disabled".to_string());
                 }
+                if api_key.is_expired() {
+                    return AuthResult::Expired;
+                }
+
+                return AuthResult::Ok(AuthContext {
+                    key_id: api_key.id.clone(),
+                    tenant: api_key.tenant.clone(),
+                    role: api_key.role,
+                });
             }
         }
 

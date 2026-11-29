@@ -5,7 +5,7 @@
 mod support;
 
 use std::fs;
-use support::{cli, stderr, Cluster};
+use support::{Cluster, cli, stderr};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn put_get_delete_keep_bytes_and_report_errors() {

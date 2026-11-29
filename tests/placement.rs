@@ -6,7 +6,7 @@
 mod support;
 
 use reqwest::StatusCode;
-use support::{json, Cluster};
+use support::{Cluster, json};
 
 /// HRW computed from its definition, independently of minikv's code.
 fn hrw_first(key: &str, volumes: &[String]) -> String {

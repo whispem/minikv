@@ -15,7 +15,7 @@
 
 #[allow(deprecated)]
 use crate::common::ConsistentHashRing;
-use crate::common::{select_replicas, shard_key, Result};
+use crate::common::{Result, select_replicas, shard_key};
 use crate::coordinator::metadata::VolumeMetadata;
 
 /// Chooses the volumes that store a key, with HRW on the key.

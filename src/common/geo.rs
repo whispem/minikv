@@ -233,17 +233,17 @@ impl GeoRouter {
         let mut best_latency = f64::MAX;
 
         for region in &self.config.regions {
-            if let Some(h) = health.get(&region.id) {
-                if !h.healthy {
-                    continue;
-                }
+            if let Some(h) = health.get(&region.id)
+                && !h.healthy
+            {
+                continue;
             }
 
-            if let Some(stats) = latencies.get(&region.id) {
-                if stats.avg_ms < best_latency {
-                    best_latency = stats.avg_ms;
-                    best_region = Some(region.clone());
-                }
+            if let Some(stats) = latencies.get(&region.id)
+                && stats.avg_ms < best_latency
+            {
+                best_latency = stats.avg_ms;
+                best_region = Some(region.clone());
             }
         }
 
@@ -262,16 +262,15 @@ impl GeoRouter {
     }
 
     fn route_by_key(&self, request: &GeoRequest) -> Result<RoutingDecision> {
-        if let Some(key) = &request.key {
-            if let Some(region_prefix) = key.split(':').next() {
-                if let Some(region) = self.config.regions.iter().find(|r| r.id == region_prefix) {
-                    return Ok(RoutingDecision {
-                        region: region.id.clone(),
-                        endpoints: region.endpoints.clone(),
-                        reason: format!("Key prefix match: {}", region_prefix),
-                    });
-                }
-            }
+        if let Some(key) = &request.key
+            && let Some(region_prefix) = key.split(':').next()
+            && let Some(region) = self.config.regions.iter().find(|r| r.id == region_prefix)
+        {
+            return Ok(RoutingDecision {
+                region: region.id.clone(),
+                endpoints: region.endpoints.clone(),
+                reason: format!("Key prefix match: {}", region_prefix),
+            });
         }
 
         let region = self
@@ -499,11 +498,7 @@ pub fn init_geo(config: GeoConfig) {
 
 pub fn get_geo_router() -> Option<std::sync::RwLockReadGuard<'static, Option<GeoRouter>>> {
     let guard = GEO_ROUTER.read().ok()?;
-    if guard.is_some() {
-        Some(guard)
-    } else {
-        None
-    }
+    if guard.is_some() { Some(guard) } else { None }
 }
 
 #[cfg(test)]

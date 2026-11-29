@@ -10,7 +10,7 @@ use reqwest::StatusCode;
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use support::{json, Cluster};
+use support::{Cluster, json};
 use tempfile::TempDir;
 
 struct Paths {

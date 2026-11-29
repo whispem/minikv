@@ -1,9 +1,9 @@
 //! Embedded admin dashboard for cluster monitoring and management.
 
 use axum::{
+    Router,
     response::{Html, IntoResponse},
     routing::get,
-    Router,
 };
 
 const DASHBOARD_HTML: &str = r#"<!DOCTYPE html>

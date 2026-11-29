@@ -22,7 +22,7 @@ pub fn get_global_store() -> Arc<MetadataStore> {
 }
 
 use crate::common::{NodeState, Result};
-use rocksdb::{Options, DB};
+use rocksdb::{DB, Options};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 

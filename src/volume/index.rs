@@ -91,14 +91,14 @@ impl Index {
     }
 
     pub fn is_expired(&self, key: &str) -> bool {
-        if let Some(loc) = self.map.get(key) {
-            if let Some(expires_at) = loc.expires_at {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis() as u64;
-                return now > expires_at;
-            }
+        if let Some(loc) = self.map.get(key)
+            && let Some(expires_at) = loc.expires_at
+        {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+            return now > expires_at;
         }
         false
     }
@@ -218,11 +218,7 @@ impl Index {
                 let mut expires_bytes = [0u8; 8];
                 reader.read_exact(&mut expires_bytes)?;
                 let ts = u64::from_le_bytes(expires_bytes);
-                if ts == 0 {
-                    None
-                } else {
-                    Some(ts)
-                }
+                if ts == 0 { None } else { Some(ts) }
             } else {
                 None
             };

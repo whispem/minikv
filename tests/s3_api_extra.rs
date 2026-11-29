@@ -124,10 +124,10 @@ async fn wait_for_endpoint(childs: &mut [&mut Child], url: &str) {
         if start.elapsed() > Duration::from_secs(30) {
             panic!("Timeout: endpoint not ready at {url}");
         }
-        if let Ok(resp) = client.get(url).send().await {
-            if resp.status().is_success() || resp.status().as_u16() == 404 {
-                break;
-            }
+        if let Ok(resp) = client.get(url).send().await
+            && (resp.status().is_success() || resp.status().as_u16() == 404)
+        {
+            break;
         }
         sleep(Duration::from_millis(100));
     }

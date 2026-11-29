@@ -6,8 +6,8 @@
 mod support;
 
 use reqwest::{Method, StatusCode};
-use serde_json::{json, Value};
-use support::{cli, json, stderr, Cluster};
+use serde_json::{Value, json};
+use support::{Cluster, cli, json, stderr};
 
 /// Method, path, feature and roadmap of every route that is not implemented.
 const NOT_IMPLEMENTED_ROUTES: [(&str, &str, &str, &str); 9] = [

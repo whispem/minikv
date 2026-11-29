@@ -420,14 +420,10 @@ pub async fn init_backup(backup_path: impl AsRef<Path>) -> Result<()> {
     Ok(())
 }
 
-pub async fn get_backup_manager(
-) -> Option<tokio::sync::RwLockReadGuard<'static, Option<BackupManager>>> {
+pub async fn get_backup_manager()
+-> Option<tokio::sync::RwLockReadGuard<'static, Option<BackupManager>>> {
     let guard = BACKUP_MANAGER.read().await;
-    if guard.is_some() {
-        Some(guard)
-    } else {
-        None
-    }
+    if guard.is_some() { Some(guard) } else { None }
 }
 
 #[cfg(test)]

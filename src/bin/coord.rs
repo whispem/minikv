@@ -7,7 +7,7 @@
 //! from its default.
 
 use clap::{Parser, Subcommand};
-use minikv::{common::CoordinatorConfig, Coordinator};
+use minikv::{Coordinator, common::CoordinatorConfig};
 use std::path::PathBuf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 

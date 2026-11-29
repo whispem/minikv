@@ -5,7 +5,7 @@
 
 mod support;
 
-use support::{json, Cluster};
+use support::{Cluster, json};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_admin_status() {

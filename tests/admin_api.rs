@@ -5,9 +5,9 @@
 mod support;
 
 use reqwest::StatusCode;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::fs;
-use support::{json, Cluster};
+use support::{Cluster, json};
 
 async fn post_json(cluster: &Cluster, path: &str, body: Value) -> reqwest::Response {
     cluster

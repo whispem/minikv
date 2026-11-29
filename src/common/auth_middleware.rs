@@ -1,17 +1,17 @@
 //! Authentication middleware for axum routes.
 
 use axum::{
+    Json,
     body::Body,
     extract::{Request, State},
-    http::{header::AUTHORIZATION, StatusCode},
+    http::{StatusCode, header::AUTHORIZATION},
     middleware::Next,
     response::{IntoResponse, Response},
-    Json,
 };
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::common::auth::{AuthConfig, AuthContext, AuthResult, KeyStore, KEY_STORE};
+use crate::common::auth::{AuthConfig, AuthContext, AuthResult, KEY_STORE, KeyStore};
 
 #[derive(Clone, Debug)]
 pub struct AuthExtension(pub Option<AuthContext>);
@@ -118,23 +118,23 @@ pub async fn auth_middleware(
 }
 
 pub async fn require_write_middleware(request: Request<Body>, next: Next) -> Response {
-    if let Some(AuthExtension(Some(ref ctx))) = request.extensions().get::<AuthExtension>() {
-        if !ctx.can_write() {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({
-                    "error": "Write permission required",
-                    "role": format!("{:?}", ctx.role)
-                })),
-            )
-                .into_response();
-        }
+    if let Some(AuthExtension(Some(ctx))) = request.extensions().get::<AuthExtension>()
+        && !ctx.can_write()
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "Write permission required",
+                "role": format!("{:?}", ctx.role)
+            })),
+        )
+            .into_response();
     }
     next.run(request).await
 }
 
 pub async fn require_admin_middleware(request: Request<Body>, next: Next) -> Response {
-    if let Some(AuthExtension(Some(ref ctx))) = request.extensions().get::<AuthExtension>() {
+    if let Some(AuthExtension(Some(ctx))) = request.extensions().get::<AuthExtension>() {
         if !ctx.can_admin() {
             return (
                 StatusCode::FORBIDDEN,

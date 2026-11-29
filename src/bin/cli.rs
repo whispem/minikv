@@ -7,11 +7,11 @@
 //! `upgrade` and `stream`) are not implemented yet: each one prints an error
 //! that names the release planned for it and exits with status 1.
 
-use anyhow::{bail, Context};
+use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use minikv::ops::{
-    auto_rebalance_cluster, compact_cluster, prepare_seamless_upgrade, repair_cluster,
-    verify_cluster, NotImplemented,
+    NotImplemented, auto_rebalance_cluster, compact_cluster, prepare_seamless_upgrade,
+    repair_cluster, verify_cluster,
 };
 use std::io::Write;
 use std::path::PathBuf;

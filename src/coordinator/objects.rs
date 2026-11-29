@@ -1,4 +1,4 @@
-use crate::common::{blake3_hash, NodeState};
+use crate::common::{NodeState, blake3_hash};
 use crate::coordinator::metadata::{KeyMetadata, KeyState, MetadataStore, VolumeMetadata};
 use crate::coordinator::placement::PlacementManager;
 use crate::coordinator::raft_node::{RaftNode, RaftRole};
@@ -209,10 +209,10 @@ impl ObjectStore {
                 return Ok(());
             }
             let leader = self.raft.get_leader();
-            if let Some(leader) = &leader {
-                if leader != self.raft.node_id() {
-                    return Err(ObjectError::NotLeader(Some(leader.clone())));
-                }
+            if let Some(leader) = &leader
+                && leader != self.raft.node_id()
+            {
+                return Err(ObjectError::NotLeader(Some(leader.clone())));
             }
             if Instant::now() >= deadline {
                 return Err(ObjectError::NotLeader(leader));
@@ -325,15 +325,15 @@ impl ObjectStore {
             .map_err(|e| ObjectError::Metadata(e.to_string()))?;
         self.raft.propose(command).await.map_err(consensus_error)?;
 
-        if let Some(previous) = previous {
-            if blob_key(&previous) != blob_id {
-                let store = self.clone();
-                tokio::spawn(async move {
-                    store
-                        .delete_blob_from(&previous.replicas, blob_key(&previous))
-                        .await;
-                });
-            }
+        if let Some(previous) = previous
+            && blob_key(&previous) != blob_id
+        {
+            let store = self.clone();
+            tokio::spawn(async move {
+                store
+                    .delete_blob_from(&previous.replicas, blob_key(&previous))
+                    .await;
+            });
         }
 
         Ok(StoredObject {

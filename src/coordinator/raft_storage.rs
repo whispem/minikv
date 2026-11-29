@@ -1,5 +1,5 @@
 use crate::common::raft::LogEntry;
-use crate::common::{crc32, Result};
+use crate::common::{Result, crc32};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Seek, SeekFrom, Write};

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - RocksDB 0.25 (bundled RocksDB 11.8.1) replaces RocksDB 0.22 (RocksDB 8.10), which does not build with GCC 15, the compiler of Ubuntu 26.04 and other recent distributions.
 - minikv now requires Rust 1.88 or newer, the minimum of RocksDB 0.25 (was 1.81).
+- minikv uses the Rust 2024 edition (was 2021). The code is migrated with `cargo fix --edition` and `cargo clippy --fix`, and formatted with the 2024 style. Nothing changes in its behavior.
 
 ### Removed
 

@@ -432,10 +432,10 @@ impl TieringManager {
                     continue;
                 }
 
-                if let Some(ref prefix) = policy.prefix {
-                    if !key.starts_with(prefix) {
-                        continue;
-                    }
+                if let Some(ref prefix) = policy.prefix
+                    && !key.starts_with(prefix)
+                {
+                    continue;
                 }
 
                 for rule in &policy.rules {
@@ -470,15 +470,15 @@ impl TieringManager {
             } => {
                 let count = metadata.access_count_in_window(Duration::seconds(*window_secs as i64));
 
-                if let Some(min) = min_count {
-                    if count < *min {
-                        return false;
-                    }
+                if let Some(min) = min_count
+                    && count < *min
+                {
+                    return false;
                 }
-                if let Some(max) = max_count {
-                    if count > *max {
-                        return false;
-                    }
+                if let Some(max) = max_count
+                    && count > *max
+                {
+                    return false;
                 }
                 true
             }
@@ -489,15 +489,15 @@ impl TieringManager {
             } => {
                 let age = metadata.age_secs();
 
-                if let Some(min) = min_age_secs {
-                    if age < *min {
-                        return false;
-                    }
+                if let Some(min) = min_age_secs
+                    && age < *min
+                {
+                    return false;
                 }
-                if let Some(max) = max_age_secs {
-                    if age > *max {
-                        return false;
-                    }
+                if let Some(max) = max_age_secs
+                    && age > *max
+                {
+                    return false;
                 }
                 true
             }
@@ -506,15 +506,15 @@ impl TieringManager {
                 min_bytes,
                 max_bytes,
             } => {
-                if let Some(min) = min_bytes {
-                    if metadata.size_bytes < *min {
-                        return false;
-                    }
+                if let Some(min) = min_bytes
+                    && metadata.size_bytes < *min
+                {
+                    return false;
                 }
-                if let Some(max) = max_bytes {
-                    if metadata.size_bytes > *max {
-                        return false;
-                    }
+                if let Some(max) = max_bytes
+                    && metadata.size_bytes > *max
+                {
+                    return false;
                 }
                 true
             }
@@ -525,15 +525,15 @@ impl TieringManager {
             } => {
                 let since = metadata.since_last_access_secs();
 
-                if let Some(min) = min_since_access_secs {
-                    if since < *min {
-                        return false;
-                    }
+                if let Some(min) = min_since_access_secs
+                    && since < *min
+                {
+                    return false;
                 }
-                if let Some(max) = max_since_access_secs {
-                    if since > *max {
-                        return false;
-                    }
+                if let Some(max) = max_since_access_secs
+                    && since > *max
+                {
+                    return false;
                 }
                 true
             }

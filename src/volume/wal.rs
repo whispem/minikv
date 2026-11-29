@@ -6,7 +6,7 @@
 //! This module provides append-only logging for all write and delete operations.
 //! On recovery, the log is replayed to restore the latest state.
 
-use crate::common::{crc32, Error, Result, WalSyncPolicy};
+use crate::common::{Error, Result, WalSyncPolicy, crc32};
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
