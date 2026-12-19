@@ -49,7 +49,6 @@ git checkout -b feat/short-description
 
 Examples:
 
-- `fix(vector): persist index atomically`
 - `docs(release): update preflight instructions`
 
 ## Pull Request Checklist
@@ -100,7 +99,6 @@ Key files:
 
 - `README.md`
 - `CHANGELOG.md`
-- `docs/ops-backup-restore.md`
 - `docs/release-engineering-v2.0.0.md`
 
 ## Current Priority Areas

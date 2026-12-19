@@ -94,13 +94,6 @@ curl -s http://localhost:8000/metrics | head -n 40
 
 ## Feature-Specific Checklist
 
-### Vector Search
-
-- [ ] `POST /vector/upsert` validated
-- [ ] `POST /vector/query` validated
-- [ ] `GET /admin/vector/stats` validated
-- [ ] Persistence across restart verified
-
 ### Reliability and Consistency
 
 - [x] Node failure recovery validated
@@ -109,14 +102,7 @@ curl -s http://localhost:8000/metrics | head -n 40
 
 ### Operations and Security
 
-- [ ] Compaction and repair safety validated
 - [ ] Persistent backend restart durability validated
-
-### Watch and Subscribe
-
-- [ ] `/watch/ws` validated
-- [ ] `/watch/sse` validated
-- [ ] Event payload and ordering validated
 
 ## Attachments
 

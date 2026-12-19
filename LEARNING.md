@@ -116,11 +116,6 @@ I had no formal tech background, but I wanted to understand how systems worked a
 - Configuration from command-line flags, with part of the `[coordinator]` section of `config.toml`
 - Admin status endpoint (`/admin/status`): role, term, leader, commit index, volumes
 - S3-compatible API (PUT/GET/DELETE)
-- Watch/subscribe system (WebSocket and SSE) for real-time key change notifications
-
-**Vectors:**
-- Vector upsert and similarity query endpoints (top-k)
-- Persistent vector index on coordinator disk for restart durability
 
 **Storage Engine:**
 - Segmented, append-only log structure
@@ -139,7 +134,6 @@ I had no formal tech background, but I wanted to understand how systems worked a
 - gRPC for internal communication (Raft between coordinators, 2PC with volumes)
 - HTTP REST API for clients
 - CLI for put/get/delete
-- WebSocket & SSE endpoints for real-time notifications
 
 **Infrastructure and Operations:**
 - Docker Compose setup for dev/test

@@ -58,13 +58,6 @@ Complete all sections to ensure traceability and reproducibility.
 
 ## Feature-Specific Checklist
 
-### Vector Search
-
-- [ ] `POST /vector/upsert` validated
-- [ ] `POST /vector/query` validated
-- [ ] `GET /admin/vector/stats` validated
-- [ ] Persistence across restart verified
-
 ### Reliability and Consistency
 
 - [ ] Node failure recovery validated
@@ -73,18 +66,8 @@ Complete all sections to ensure traceability and reproducibility.
 
 ### Operations and Security
 
-- [ ] Admin operations that are not implemented answer `501`
+- [ ] Writes with `X-Minikv-TTL` answer `501` and store nothing
 - [ ] Volume restart: deleted keys stay deleted
-
-### Watch and Subscribe
-
-- [ ] `/watch/ws` validated
-- [ ] `/watch/sse` validated
-- [ ] Event payload and ordering validated
-
-### Not Implemented in 2.0.2
-
-Nothing to validate: the verify, repair, compact, scale, backup and restore operations.
 
 ## Attachments
 

@@ -59,7 +59,6 @@ minikv is a distributed systems reference implementation and an extensible data 
 
 - Strong consistency: Raft-replicated metadata, two-phase commit to the volume servers, linearizable reads.
 - Durability: write-ahead logs, checksummed segments, persistent Raft log.
-- Real-time pathway: watch/SSE.
 
 ## How it works
 
@@ -122,42 +121,29 @@ Distribution and consistency:
 - Two-phase commit between coordinators and volume servers, with replicated blobs checked by BLAKE3
 - Linearizable reads on every coordinator (ReadIndex)
 - Rendezvous hashing (HRW) placement across volume servers
-- Batch and range endpoints (a batch is not atomic)
 
 Storage and query paths:
 
 - Volume storage engine: append-only segments, WAL, CRC32 checksums, bloom filters, and an index rebuilt from the segments and the WAL at startup
 - RocksDB for coordinator metadata
-- Vector similarity endpoints with cosine top-k search
 
 APIs:
 
 - HTTP REST and S3-compatible endpoints (PUT, GET, DELETE)
-- WebSocket/SSE watch endpoints
 - gRPC internal communication (Raft between coordinators, 2PC with volumes)
 
 ## Operations
 
-Writes, reads and deletes, the S3-compatible routes, batch and range, leader failover, volume heartbeats, `/health/live`, `/health/ready`, `/admin/status` and `/metrics` work.
+Writes, reads and deletes, the S3-compatible routes, leader failover, volume heartbeats, `/health/live`, `/health/ready`, `/admin/status` and `/metrics` work.
 
-The routes below are not implemented. They answer `501 Not Implemented` with a JSON body that names the feature and the release planned for it, for example `{"error":"not implemented","feature":"verify","roadmap":"2.1.0"}`:
+A write with an `X-Minikv-TTL` header (`PUT /s3/:bucket/:key`, `PUT /:key`, `POST /:key`) answers `501 Not Implemented` with `{"error":"not implemented","feature":"ttl","roadmap":"unscheduled"}` and stores nothing.
 
-| Route | Feature | Planned for |
-|---|---|---|
-| `POST /admin/verify` | `verify` | 2.1.0 |
-| `POST /admin/repair` | `repair` | 2.2.0 |
-| `POST /admin/compact` | `compact` | 2.2.0 |
-| `POST /admin/scale` | `scale` | 2.2.0 |
-| `POST /admin/backup`, `GET /admin/backups`, `GET` and `DELETE /admin/backups/:id` | `backup` | unscheduled |
-| `POST /admin/restore` | `restore` | unscheduled |
-| `PUT /s3/:bucket/:key`, `PUT /:key` and `POST /:key` with an `X-Minikv-TTL` header | `ttl` | unscheduled |
-
-`unscheduled` means that no release plans the feature yet. A write with an `X-Minikv-TTL` header stores nothing.
+`POST` and `PUT` on `/batch` and `/transaction`, removed in 3.0.0, answer `410 Gone` and store nothing.
 
 The `minikv` CLI exits with:
 
 - `0` on success;
-- `1` on failure: when the coordinator answers an error to `get`, `put` or `delete`, and always for `verify`, `repair`, `compact`, `rebalance`, `upgrade` and `stream`, which are not implemented. The message goes to standard error, for example `error: verify is not implemented (roadmap: 2.1.0)`;
+- `1` when the coordinator answers an error to `get`, `put` or `delete`, or cannot be reached. The message goes to standard error;
 - `2` when the arguments are invalid.
 
 ## Operations and Release Engineering
@@ -168,7 +154,6 @@ Observability:
 
 Runbooks:
 
-- Backup/restore: `docs/ops-backup-restore.md`, for when backups exist: they are not implemented
 - Release process, as run for v2.0.0: `docs/release-engineering-v2.0.0.md`
 
 Preflight commands:
@@ -232,7 +217,6 @@ src/
   common/       # config, errors, hashing, metrics, Raft messages
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs
-  ops/          # cluster operations, not implemented yet: each one returns an error
 docs/           # runbooks and release engineering docs
 ```
 
