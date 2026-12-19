@@ -185,25 +185,7 @@ Success criteria:
 - A missing key answers `404`.
 - Overwrites and multiple objects behave as expected.
 
-## 11. Time-Series Engine
-
-Automated: `tests/timeseries_integration.rs` (two of its tests expect a coordinator on port 8000) and the unit tests of `src/common/timeseries.rs`.
-
-Context: ingest and query workflows.
-
-Steps:
-1. Write samples with `POST /ts/write`, twice in the same hour.
-2. Query with `POST /ts/query`, with filters and a time window that starts inside an hour.
-3. Check aggregation behavior.
-4. Read `GET /admin/timeseries/stats`.
-
-Success criteria:
-- Every sample written is queryable.
-- Filters and aggregations return the expected values.
-
-Known limitations: the samples live in the memory of the coordinator that received them. They are not replicated, and a restart loses them. There is no downsampling.
-
-## 12. Vector Similarity Search
+## 11. Vector Similarity Search
 
 Manual.
 
@@ -220,7 +202,7 @@ Success criteria:
 - `top_k` is respected.
 - The index is still usable after a restart.
 
-## 13. Watch and Subscribe Notifications
+## 12. Watch and Subscribe Notifications
 
 Manual.
 
@@ -235,7 +217,7 @@ Success criteria:
 - Subscribers receive the expected events promptly.
 - No systematic duplicates and no missed events.
 
-## 14. Load
+## 13. Load
 
 Automated: `tests/stress.rs`, at the storage-engine level (1000 writes and reads in one process).
 
@@ -268,7 +250,7 @@ Nothing to validate yet:
 - `POST /admin/verify` (planned for 2.1.0), `/admin/repair`, `/admin/compact` and `/admin/scale` (2.2.0), the backup and restore routes, and writes with `X-Minikv-TTL`: they answer `501`
 - Geo routing: `GET /admin/geo/status` answers `enabled: false`
 - Data tiering: bookkeeping only, no data moves
-- io_uring, the Kafka CDC sink and time-series downsampling: they fail with "not implemented"
+- io_uring and the Kafka CDC sink: they fail with "not implemented"
 
 ## Execution Notes
 

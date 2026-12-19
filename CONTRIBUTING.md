@@ -34,12 +34,6 @@ cargo build --release
 cargo test --release
 ```
 
-The time-series integration tests expect a coordinator listening on port 8000, as in CI. Start one in a second terminal before `cargo test --release`, and stop it afterwards:
-
-```bash
-cargo run --release --bin minikv-coord -- serve --id 1
-```
-
 ## Branch and Commit Workflow
 
 1. Create a branch.
@@ -55,7 +49,6 @@ git checkout -b feat/short-description
 
 Examples:
 
-- `feat(timeseries): add tag-filtered query validation`
 - `fix(vector): persist index atomically`
 - `docs(release): update preflight instructions`
 

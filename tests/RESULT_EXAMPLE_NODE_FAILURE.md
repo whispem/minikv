@@ -94,12 +94,6 @@ curl -s http://localhost:8000/metrics | head -n 40
 
 ## Feature-Specific Checklist
 
-### Time-Series
-
-- [ ] `POST /ts/write` validated
-- [ ] `POST /ts/query` validated
-- [ ] Aggregation/filter behavior verified
-
 ### Vector Search
 
 - [ ] `POST /vector/upsert` validated
