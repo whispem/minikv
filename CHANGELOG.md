@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **BREAKING:** the `/admin/keys` routes (create, list, get, revoke, delete); they created API keys that no route checked, and anyone could call them. Token authentication on the whole API replaces them in 3.0.0.
+- **BREAKING:** the audit log (`audit.log` in the data directory); every entry had the actor `unauthenticated`.
+- **BREAKING:** the `minikv_rate_limited_requests` metric; nothing rate-limited requests, so it stayed at 0.
+- **BREAKING (library):** the `common::auth`, `common::auth_middleware`, `common::quota`, `common::ratelimit`, `common::encryption` and `common::audit` modules (API keys, JWT, RBAC, tenant quotas, rate limiting, AES-256-GCM encryption, audit logging); the HTTP API applied none of them.
 - **BREAKING:** the time-series API: `POST /ts/write`, `GET` and `POST /ts/query`, `GET /admin/timeseries/stats`, and the `common::timeseries` module; the points lived only in the memory of one coordinator and a restart lost them.
 - **BREAKING:** the Python SDK under `sdk/python/` and `examples/data_science_quickstart.py`; it was a preview, and its time-series, vector and change-stream helpers call APIs that 3.0.0 removes.
 - **BREAKING:** the `opentelemetry/` directory: its Jaeger, Prometheus and Grafana containers, the Grafana dashboard and the alert rule, and the `make otel-up` and `make otel-down` targets; minikv exports no traces. `/metrics` stays.
