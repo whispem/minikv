@@ -22,7 +22,6 @@ pub mod replication;
 
 pub mod geo;
 pub mod io_uring;
-pub mod k8s_operator;
 pub mod tiering;
 pub mod timeseries;
 pub use auth_middleware::{
@@ -74,4 +73,3 @@ pub use replication::{
 
 pub use geo::{GeoConfig, GeoLocation, GeoRouter, RegionConfig, RoutingStrategy};
 pub use io_uring::{IoUring, IoUringConfig, IoUringStats};
-pub use k8s_operator::{MiniKVClusterSpec, MiniKVController};
