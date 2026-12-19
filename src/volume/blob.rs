@@ -17,11 +17,9 @@
 //!   record has not changed since the last [`BlobStore::save_snapshot`].
 //! - LZ4 compression, off by default ([`BlobStore::set_compression`]).
 //!
-//! Compaction is not implemented: [`BlobStore::compact`] fails, and the
-//! segments and the WAL only grow.
+//! There is no compaction: the segments and the WAL only grow.
 
 use crate::common::{Result, WalSyncPolicy, blake3_hash};
-use crate::ops::NotImplemented;
 use crate::volume::index::{BlobLocation, Index};
 use crate::volume::wal::{Wal, WalEntry, WalOp};
 use bloomfilter::Bloom;
@@ -297,15 +295,6 @@ impl BlobStore {
         self.wal.append_delete(key)?;
         self.index.remove(key);
         Ok(())
-    }
-
-    /// Not implemented: fails without touching the data.
-    ///
-    /// Compaction must rewrite the live records and shorten the WAL in a way
-    /// that [`open`](Self::open) can still rebuild the index from. It is
-    /// planned with the other cluster operations.
-    pub fn compact(&mut self) -> Result<()> {
-        Err(NotImplemented::COMPACT.into())
     }
 
     /// Writes the index, with the expiries, and the Bloom filter to the data
@@ -798,20 +787,5 @@ mod tests {
             store.index.get("key").unwrap().blake3,
             blake3_hash(b"value")
         );
-    }
-
-    #[test]
-    fn compact_fails_without_touching_the_data() {
-        let dir = tempdir().unwrap();
-        let mut store = open(&dir);
-        store.put("key", b"value").unwrap();
-
-        let error = store.compact().unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "compact is not implemented (roadmap: 2.2.0)"
-        );
-        assert_eq!(value(&store, "key").unwrap(), b"value");
-        assert!(!dir.path().join("data").join("compact_temp").exists());
     }
 }

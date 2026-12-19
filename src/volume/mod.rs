@@ -9,7 +9,6 @@
 //! There is no compaction: the segments and the WAL only grow.
 
 pub mod blob;
-pub mod compaction;
 pub mod grpc;
 pub mod http;
 pub mod index;

@@ -78,14 +78,10 @@
 //! minikv delete my-key
 //! ```
 //!
-//! The CLI uses `http://localhost:8000` when `--coordinator` is not given. The
-//! cluster operations (`verify`, `repair`, `compact`, `rebalance`, `upgrade`
-//! and `stream`) are not implemented yet: they exit with status 1 and name the
-//! release planned for them.
+//! The CLI uses `http://localhost:8000` when `--coordinator` is not given.
 
 pub mod common;
 pub mod coordinator;
-pub mod ops;
 pub mod volume;
 
 pub use common::{Config, Error, Result};
