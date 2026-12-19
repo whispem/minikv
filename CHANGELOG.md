@@ -9,7 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- No unreleased entries yet.
+### Changed
+
+- `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
+- The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
 
 ---
 
