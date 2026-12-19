@@ -23,7 +23,6 @@ pub mod replication;
 pub mod geo;
 pub mod io_uring;
 pub mod tiering;
-pub mod timeseries;
 pub use auth_middleware::{
     AuthExtension, AuthState, auth_middleware, get_tenant_from_request, is_admin_request,
     require_admin_middleware, require_write_middleware,

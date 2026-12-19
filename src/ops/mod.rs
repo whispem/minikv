@@ -6,8 +6,7 @@
 //!
 //! [`NotImplemented`] lists every feature that minikv announces but does not
 //! implement, including the HTTP ones (backups, restores, TTL) and the library
-//! ones (io_uring, Kafka sink, downsampling, tiering
-//! compression), so that the `501` bodies, the CLI messages and the library
+//! ones (io_uring, Kafka sink, tiering compression), so that the `501` bodies, the CLI messages and the library
 //! errors always agree.
 
 pub mod compact;
@@ -92,11 +91,6 @@ impl NotImplemented {
     /// Sending change data capture events to Kafka.
     pub const KAFKA_SINK: Self = Self {
         feature: "kafka sink",
-        roadmap: UNSCHEDULED,
-    };
-    /// Downsampling of the time series.
-    pub const DOWNSAMPLING: Self = Self {
-        feature: "downsampling",
         roadmap: UNSCHEDULED,
     };
     /// Compression of the data in the warm, cold and archive tiers.

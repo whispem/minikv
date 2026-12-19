@@ -7,7 +7,6 @@ use std::time::Duration;
 use crate::common::auth::{KEY_STORE, Role};
 use crate::common::{AUDIT_LOGGER, AuditEventType};
 use async_stream::stream;
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use once_cell::sync::{Lazy, OnceCell};
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -86,21 +85,6 @@ struct VectorPoint {
     values: Vec<f32>,
     metadata: Option<serde_json::Value>,
     updated_at: i64,
-}
-
-fn ensure_timeseries_engine() {
-    let has_engine = {
-        let guard = crate::common::timeseries::TIMESERIES_ENGINE.read().unwrap();
-        guard.is_some()
-    };
-
-    if !has_engine {
-        let config = crate::common::timeseries::TimeseriesConfig {
-            enabled: true,
-            ..Default::default()
-        };
-        crate::common::timeseries::init_timeseries(config);
-    }
 }
 
 fn load_vector_index_if_needed() -> Result<(), String> {
@@ -635,14 +619,7 @@ pub fn create_router(state: CoordState) -> Router {
             axum::routing::post(admin_disable_plugin),
         )
         .route("/admin/cdc/status", axum::routing::get(admin_cdc_status))
-        .route(
-            "/admin/timeseries/stats",
-            axum::routing::get(admin_timeseries_stats),
-        )
         .route("/admin/geo/status", axum::routing::get(admin_geo_status))
-        .route("/ts/write", axum::routing::post(ts_write))
-        .route("/ts/query", axum::routing::post(ts_query))
-        .route("/ts/query", axum::routing::get(ts_query_get))
         .route("/vector/upsert", axum::routing::post(vector_upsert))
         .route("/vector/query", axum::routing::post(vector_query))
         .route(
@@ -1400,36 +1377,6 @@ async fn admin_cdc_status() -> impl IntoResponse {
     }
 }
 
-/// What the time-series engine accepts and holds. The lists are the values
-/// that `/ts/query` accepts. The engine that `ensure_timeseries_engine`
-/// creates uses delta encoding only. Retention and downsampling are not
-/// applied (nothing runs them), so their settings are not reported.
-async fn admin_timeseries_stats() -> Response {
-    ensure_timeseries_engine();
-    let guard = crate::common::timeseries::TIMESERIES_ENGINE.read().unwrap();
-    let Some(engine) = guard.as_ref() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(json!({ "error": "timeseries engine unavailable" })),
-        )
-            .into_response();
-    };
-    let stats = engine.stats();
-
-    axum::Json(json!({
-        "enabled": true,
-        "resolutions": ["second", "minute", "hour", "day", "week", "month"],
-        "compression": ["delta"],
-        "aggregations": ["average", "sum", "min", "max", "count", "first", "last"],
-        "stats": {
-            "total_series": stats.total_series,
-            "total_points": stats.total_points,
-            "total_bytes": stats.total_bytes,
-        },
-    }))
-    .into_response()
-}
-
 /// Geographic routing is not wired into the coordinator: nothing starts it.
 async fn admin_geo_status() -> impl IntoResponse {
     axum::Json(json!({
@@ -1437,161 +1384,6 @@ async fn admin_geo_status() -> impl IntoResponse {
         "local_region": null,
         "remote_regions": [],
     }))
-}
-
-#[derive(Debug, Deserialize)]
-struct TsPointInput {
-    timestamp: i64,
-    value: f64,
-}
-
-#[derive(Debug, Deserialize)]
-struct TsWriteRequest {
-    metric: String,
-    #[serde(default)]
-    tags: HashMap<String, String>,
-    points: Vec<TsPointInput>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TsQueryRequest {
-    metric: String,
-    start: Option<String>,
-    end: Option<String>,
-    #[serde(default)]
-    tags: HashMap<String, String>,
-    aggregation: Option<crate::common::timeseries::Aggregation>,
-    resolution: Option<crate::common::timeseries::Resolution>,
-    limit: Option<usize>,
-}
-
-fn parse_ts_datetime(input: &str) -> Result<DateTime<Utc>, String> {
-    DateTime::parse_from_rfc3339(input)
-        .map(|dt| dt.with_timezone(&Utc))
-        .map_err(|e| format!("invalid datetime '{}': {}", input, e))
-}
-
-fn build_ts_query(
-    req: TsQueryRequest,
-) -> Result<crate::common::timeseries::TimeseriesQuery, String> {
-    let end = match req.end {
-        Some(v) => parse_ts_datetime(&v)?,
-        None => Utc::now(),
-    };
-    let start = match req.start {
-        Some(v) => parse_ts_datetime(&v)?,
-        None => end - ChronoDuration::hours(1),
-    };
-
-    Ok(crate::common::timeseries::TimeseriesQuery {
-        metric: req.metric,
-        start,
-        end,
-        tags: req.tags,
-        aggregation: req.aggregation,
-        resolution: req.resolution,
-        limit: req.limit,
-    })
-}
-
-async fn ts_write(axum::Json(req): axum::Json<TsWriteRequest>) -> impl IntoResponse {
-    if req.metric.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            axum::Json(json!({ "error": "metric is required" })),
-        )
-            .into_response();
-    }
-
-    ensure_timeseries_engine();
-
-    let mut series = crate::common::timeseries::TimeSeries::new(&req.metric);
-    series.tags = req.tags;
-    series.points = req
-        .points
-        .into_iter()
-        .map(|p| crate::common::timeseries::DataPoint::new(p.timestamp, p.value))
-        .collect();
-
-    let guard = crate::common::timeseries::TIMESERIES_ENGINE.read().unwrap();
-    let engine = match guard.as_ref() {
-        Some(engine) => engine,
-        None => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                axum::Json(json!({ "error": "timeseries engine unavailable" })),
-            )
-                .into_response();
-        }
-    };
-
-    match engine.write(&series) {
-        Ok(()) => (
-            StatusCode::OK,
-            axum::Json(json!({
-                "success": true,
-                "metric": series.metric,
-                "points_written": series.points.len()
-            })),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(json!({ "error": format!("timeseries write failed: {}", e) })),
-        )
-            .into_response(),
-    }
-}
-
-async fn ts_query(axum::Json(req): axum::Json<TsQueryRequest>) -> impl IntoResponse {
-    ensure_timeseries_engine();
-
-    let query = match build_ts_query(req) {
-        Ok(q) => q,
-        Err(e) => {
-            return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": e }))).into_response();
-        }
-    };
-
-    let guard = crate::common::timeseries::TIMESERIES_ENGINE.read().unwrap();
-    let engine = match guard.as_ref() {
-        Some(engine) => engine,
-        None => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                axum::Json(json!({ "error": "timeseries engine unavailable" })),
-            )
-                .into_response();
-        }
-    };
-
-    match engine.query(&query) {
-        Ok(result) => (
-            StatusCode::OK,
-            axum::Json(json!({
-                "success": true,
-                "series": result.series,
-                "points": result
-                    .series
-                    .iter()
-                    .flat_map(|s| s.points.iter().cloned())
-                    .collect::<Vec<_>>(),
-                "execution_time_ms": result.execution_time_ms,
-                "points_scanned": result.points_scanned,
-                "points_returned": result.points_returned
-            })),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(json!({ "error": format!("timeseries query failed: {}", e) })),
-        )
-            .into_response(),
-    }
-}
-
-async fn ts_query_get(Query(req): Query<TsQueryRequest>) -> impl IntoResponse {
-    ts_query(axum::Json(req)).await
 }
 
 #[derive(Debug, Deserialize)]

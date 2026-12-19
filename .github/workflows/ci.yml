@@ -39,10 +39,5 @@ jobs:
       - name: Build
         run: cargo build --locked --release
 
-      - name: Start minikv coordinator (background)
-        run: |
-          cargo run --locked --bin minikv-coord --release -- serve --id 1 &
-          sleep 5
-
       - name: Test
         run: cargo test --locked --release
