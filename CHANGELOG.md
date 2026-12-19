@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **BREAKING:** the vector API: `POST /vector/upsert`, `POST /vector/query`, `GET /admin/vector/stats` and the `vector_index.json` file; the index was a JSON file rewritten on every upsert and was not replicated.
+- **BREAKING:** the watch API: `GET /watch/sse` and `GET /watch/ws`; events came only from the coordinator that served the write, and a subscriber that fell 100 events behind was disconnected.
+- **BREAKING:** `POST /transaction`; it was not atomic: a failed operation left the others applied. It now answers `410 Gone`.
+- **BREAKING:** `POST /batch`, `GET /range` and `GET /search`; batch was not atomic, and range and search read every key of the cluster. `POST` and `PUT /batch` now answer `410 Gone`.
+- **BREAKING:** `POST /admin/import` and `GET /admin/export`; import was not atomic, and export wrote the values as UTF-8 text, which altered binary values. Backup and restore are planned on top of Raft snapshots.
+- **BREAKING:** `POST /admin/verify`, `/admin/repair`, `/admin/compact`, `/admin/scale`, `/admin/backup`, `/admin/restore`, `GET /admin/backups` and `GET` and `DELETE /admin/backups/:id`; they only answered `501`. They will come back when they work.
+- **BREAKING:** the `verify`, `repair`, `compact`, `rebalance`, `upgrade` and `stream` commands of the `minikv` CLI; they only printed "not implemented".
+- **BREAKING (library):** the `ops` module, `NotImplemented` and `BlobStore::compact`; they only returned "not implemented".
+- **BREAKING:** `scripts/verify.sh` and `docs/ops-backup-restore.md`; they described operations that did not exist.
 - **BREAKING:** the admin dashboard at `/admin/ui`; its pages read routes that 3.0.0 removes.
 - **BREAKING:** `GET /admin/replication/status`, `GET /admin/cdc/status`, `GET /admin/geo/status`, `GET /admin/plugins` and `POST /admin/plugins/:id/enable` and `/disable`; they reported modules that the coordinator never started.
 - **BREAKING (library):** the `common::admin_ui`, `backup`, `cdc`, `geo`, `io_uring`, `plugin`, `replication`, `tiering`, `tracing_middleware` and `storage` modules, and `NotImplemented::IO_URING`, `KAFKA_SINK` and `TIERING_COMPRESSION`; nothing in minikv used them.
