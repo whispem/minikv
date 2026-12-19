@@ -128,22 +128,3 @@ async fn the_vector_index_lives_in_the_data_directory() {
     ids.sort();
     assert_eq!(ids, ["new", "old"]);
 }
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn status_answers_list_only_what_exists() {
-    let cluster = Cluster::start(0);
-    cluster.wait_ready(0).await;
-    let get = |path: &'static str| {
-        let request = cluster.client.get(cluster.url(path));
-        async move { json(request.send().await.unwrap()).await }
-    };
-
-    assert_eq!(
-        get("/admin/geo/status").await,
-        json!({ "enabled": false, "local_region": null, "remote_regions": [] })
-    );
-    assert_eq!(
-        get("/admin/cdc/status").await,
-        json!({ "enabled": false, "message": "CDC not configured" })
-    );
-}

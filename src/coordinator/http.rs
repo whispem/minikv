@@ -382,8 +382,6 @@ pub fn create_router(state: CoordState) -> Router {
         .route("/metrics", axum::routing::get(metrics))
         .route("/range", axum::routing::get(range_query))
         .route("/batch", axum::routing::post(batch_ops))
-        .route("/admin/ui", axum::routing::get(admin_ui_handler))
-        .route("/admin/ui/*path", axum::routing::get(admin_ui_handler))
         .route("/admin/backup", axum::routing::post(admin_create_backup))
         .route("/admin/backups", axum::routing::get(admin_list_backups))
         .route(
@@ -395,21 +393,6 @@ pub fn create_router(state: CoordState) -> Router {
             axum::routing::delete(admin_delete_backup),
         )
         .route("/admin/restore", axum::routing::post(admin_restore))
-        .route(
-            "/admin/replication/status",
-            axum::routing::get(admin_replication_status),
-        )
-        .route("/admin/plugins", axum::routing::get(admin_list_plugins))
-        .route(
-            "/admin/plugins/:plugin_id/enable",
-            axum::routing::post(admin_enable_plugin),
-        )
-        .route(
-            "/admin/plugins/:plugin_id/disable",
-            axum::routing::post(admin_disable_plugin),
-        )
-        .route("/admin/cdc/status", axum::routing::get(admin_cdc_status))
-        .route("/admin/geo/status", axum::routing::get(admin_geo_status))
         .route("/vector/upsert", axum::routing::post(vector_upsert))
         .route("/vector/query", axum::routing::post(vector_query))
         .route(
@@ -986,10 +969,6 @@ pub async fn metrics(State(state): State<CoordState>) -> impl IntoResponse {
     )
 }
 
-async fn admin_ui_handler() -> impl IntoResponse {
-    crate::common::admin_ui::admin_dashboard().await
-}
-
 // Backups and restores are not implemented: `BackupManager` only creates empty
 // directories and a manifest, and nothing initializes it in the coordinator.
 
@@ -1011,132 +990,6 @@ async fn admin_delete_backup() -> Response {
 
 async fn admin_restore() -> Response {
     not_implemented(NotImplemented::RESTORE)
-}
-
-async fn admin_replication_status() -> impl IntoResponse {
-    let guard = crate::common::replication::REPLICATION_MANAGER
-        .read()
-        .unwrap();
-    if let Some(ref manager) = *guard {
-        let config = manager.config();
-        let status = manager.get_status();
-        let healthy = manager.is_healthy();
-
-        axum::Json(json!({
-            "enabled": true,
-            "local_dc": config.local_dc,
-            "conflict_resolution": format!("{:?}", config.conflict_resolution),
-            "async_replication": config.async_replication,
-            "healthy": healthy,
-            "remote_dcs": status.iter().map(|s| json!({
-                "dc_id": s.dc_id,
-                "healthy": s.healthy,
-                "lag_secs": s.lag_secs,
-                "pending_events": s.pending_events,
-                "last_replicated_at": s.last_replicated_at,
-                "last_error": s.last_error
-            })).collect::<Vec<_>>()
-        }))
-    } else {
-        axum::Json(json!({
-            "enabled": false,
-            "message": "Replication not configured"
-        }))
-    }
-}
-
-async fn admin_list_plugins() -> impl IntoResponse {
-    let plugins = crate::common::plugin::get_plugin_manager()
-        .list_plugins()
-        .await;
-
-    let plugin_list: Vec<serde_json::Value> = plugins
-        .iter()
-        .map(|(info, state)| {
-            json!({
-                "id": info.id,
-                "name": info.name,
-                "description": info.description,
-                "version": info.version.to_string(),
-                "author": info.author,
-                "plugin_type": format!("{:?}", info.plugin_type),
-                "state": format!("{:?}", state)
-            })
-        })
-        .collect();
-
-    axum::Json(json!({
-        "plugins": plugin_list,
-        "total": plugin_list.len()
-    }))
-}
-
-async fn admin_enable_plugin(Path(plugin_id): Path<String>) -> impl IntoResponse {
-    match crate::common::plugin::get_plugin_manager()
-        .enable(&plugin_id)
-        .await
-    {
-        Ok(()) => (
-            StatusCode::OK,
-            axum::Json(json!({ "status": "enabled", "plugin_id": plugin_id })),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            axum::Json(json!({ "error": format!("{}", e) })),
-        )
-            .into_response(),
-    }
-}
-
-async fn admin_disable_plugin(Path(plugin_id): Path<String>) -> impl IntoResponse {
-    match crate::common::plugin::get_plugin_manager()
-        .disable(&plugin_id)
-        .await
-    {
-        Ok(()) => (
-            StatusCode::OK,
-            axum::Json(json!({ "status": "disabled", "plugin_id": plugin_id })),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            axum::Json(json!({ "error": format!("{}", e) })),
-        )
-            .into_response(),
-    }
-}
-
-async fn admin_cdc_status() -> impl IntoResponse {
-    let (enabled, sequence) = {
-        let guard = crate::common::cdc::CDC_MANAGER.read().unwrap();
-        if let Some(ref manager) = *guard {
-            (true, manager.current_sequence())
-        } else {
-            (false, 0)
-        }
-    };
-
-    if enabled {
-        axum::Json(json!({
-            "enabled": true,
-            "current_sequence": sequence
-        }))
-    } else {
-        axum::Json(json!({
-            "enabled": false,
-            "message": "CDC not configured"
-        }))
-    }
-}
-
-/// Geographic routing is not wired into the coordinator: nothing starts it.
-async fn admin_geo_status() -> impl IntoResponse {
-    axum::Json(json!({
-        "enabled": false,
-        "local_region": null,
-        "remote_regions": [],
-    }))
 }
 
 #[derive(Debug, Deserialize)]
