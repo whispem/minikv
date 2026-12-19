@@ -43,7 +43,6 @@ collect_endpoint "/metrics" "$OUTDIR/metrics_${DATE}.txt"
 collect_endpoint "/health/live" "$OUTDIR/health_live_${DATE}.txt" || true
 collect_endpoint "/health/ready" "$OUTDIR/health_ready_${DATE}.txt" || true
 collect_endpoint "/admin/status" "$OUTDIR/admin_status_${DATE}.txt" || true
-collect_endpoint "/admin/vector/stats" "$OUTDIR/vector_stats_${DATE}.txt" || true
 collect_endpoint "/admin/raft_log" "$OUTDIR/raft_log_${DATE}.txt" || true
 
 echo "Done. Artifacts available in ${OUTDIR}"

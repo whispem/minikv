@@ -133,7 +133,7 @@ Success criteria:
 - The status endpoint reflects the live volumes.
 - A restarted volume registers itself again through its heartbeat.
 
-Known limitation: minikv does not re-replicate a lost blob. Re-replication (`repair`) is on the v2.2.0 roadmap: `POST /admin/repair` answers `501`.
+Known limitation: minikv does not re-replicate a lost blob.
 
 ## 8. Raft State Machine
 
@@ -185,39 +185,7 @@ Success criteria:
 - A missing key answers `404`.
 - Overwrites and multiple objects behave as expected.
 
-## 11. Vector Similarity Search
-
-Manual.
-
-Context: vector indexing and nearest-neighbor retrieval.
-
-Steps:
-1. Upsert vectors with `POST /vector/upsert`.
-2. Query neighbors with `POST /vector/query`.
-3. Check `GET /admin/vector/stats`.
-4. Restart the coordinator and query again.
-
-Success criteria:
-- Upserted vectors are returned by similarity queries.
-- `top_k` is respected.
-- The index is still usable after a restart.
-
-## 12. Watch and Subscribe Notifications
-
-Manual.
-
-Context: real-time change propagation.
-
-Steps:
-1. Open a WebSocket subscription (`/watch/ws`) and an SSE one (`/watch/sse`).
-2. Trigger put and delete operations.
-3. Check the payload format and the ordering.
-
-Success criteria:
-- Subscribers receive the expected events promptly.
-- No systematic duplicates and no missed events.
-
-## 13. Load
+## 11. Load
 
 Automated: `tests/stress.rs`, at the storage-engine level (1000 writes and reads in one process).
 
@@ -237,7 +205,7 @@ Success criteria:
 
 Nothing to validate yet:
 
-- `POST /admin/verify` (planned for 2.1.0), `/admin/repair`, `/admin/compact` and `/admin/scale` (2.2.0), the backup and restore routes, and writes with `X-Minikv-TTL`: they answer `501`
+- Writes with `X-Minikv-TTL`: they answer `501`
 
 ## Execution Notes
 
