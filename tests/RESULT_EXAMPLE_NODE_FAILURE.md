@@ -9,7 +9,7 @@ Template version: minikv v1.0.0
 - Tester: Em
 - Scenario ID and Name: 6 - Node Failure
 - Build/Version (`git rev-parse --short HEAD`): local working tree
-- Environment (local, Docker, k8s): Docker Compose (local)
+- Environment (local, Docker): Docker Compose (local)
 - Cluster configuration (coordinator, volumes, replicas): 1 coordinator, 3 volumes, replication factor 3
 
 ## Objective
@@ -93,13 +93,6 @@ curl -s http://localhost:8000/metrics | head -n 40
 - Notes: Single-volume failure tolerance behaves as expected for this topology.
 
 ## Feature-Specific Checklist
-
-### Kubernetes Operator and Cloud-Native
-
-- [ ] CRD applied and recognized
-- [ ] Operator reconciliation successful
-- [ ] StatefulSet, Services, ConfigMaps, RBAC validated
-- [ ] Scaling behavior verified
 
 ### Time-Series
 

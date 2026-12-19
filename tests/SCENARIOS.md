@@ -251,24 +251,6 @@ Success criteria:
 
 `scripts/benchmark.sh` starts its own cluster and sends its requests to the leader. The scenarios under `bench/` target one coordinator (`make bench-all` starts a cluster of one coordinator and one volume). All of them count only `200` as a success.
 
-## 15. Kubernetes Deployment
-
-Manual, manifests only.
-
-Context: deploy a cluster from the manifests under `k8s/`.
-
-Steps:
-1. Apply the CRD and the examples under `k8s/examples/`.
-2. Deploy the Helm chart from `k8s/helm/minikv/` with the dev values.
-3. Check Services, ConfigMaps, RBAC and the monitoring resources.
-4. Scale the volume workload up and down.
-
-Success criteria:
-- Pods reach a ready state and coordinators elect a leader.
-- Volumes register themselves with every coordinator.
-
-Known limitations, which make this scenario fail in 2.0.2: the Helm chart passes none of the settings that the images need, so the containers exit at startup. No operator exists: `MiniKVController` in `src/common/k8s_operator.rs` fails with "not implemented", so nothing reconciles the CRD.
-
 ## Modules Not Yet Enforced on the HTTP API
 
 These are implemented and covered by their own unit tests, but the HTTP API does not apply them yet. Validate them with `cargo test --lib` rather than through the API, and treat any end-to-end scenario for them as a v2.1.0 item:
@@ -286,7 +268,7 @@ Nothing to validate yet:
 - `POST /admin/verify` (planned for 2.1.0), `/admin/repair`, `/admin/compact` and `/admin/scale` (2.2.0), the backup and restore routes, and writes with `X-Minikv-TTL`: they answer `501`
 - Geo routing: `GET /admin/geo/status` answers `enabled: false`
 - Data tiering: bookkeeping only, no data moves
-- io_uring, the Kubernetes operator, the Kafka CDC sink and time-series downsampling: they fail with "not implemented"
+- io_uring, the Kafka CDC sink and time-series downsampling: they fail with "not implemented"
 
 ## Execution Notes
 
