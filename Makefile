@@ -13,7 +13,7 @@ help:
 	@echo "  make benchmark    - Run k6 HTTP benchmarks for API"
 	@echo ""
 	@echo "Development:"
-	@echo "  make proto        - Generate protobuf code for gRPC APIs"
+	@echo "  make proto        - Regenerate src/generated/minikv.rs from proto/kv.proto"
 	@echo "  make fmt          - Format Rust codebase"
 	@echo "  make fmt-check    - Check formatting without changing files"
 	@echo "  make clippy       - Run Rust lints"
@@ -73,7 +73,7 @@ benchmark:
 	bash ./scripts/benchmark.sh
 
 proto:
-	cargo build
+	MINIKV_UPDATE_PROTO=1 cargo test --locked --test generated_proto
 
 fmt:
 	cargo fmt --all

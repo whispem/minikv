@@ -16,7 +16,7 @@ Issues: https://github.com/whispem/minikv/issues
 Prerequisites:
 
 - Rust 1.88 or newer
-- The Protocol Buffers compiler (`protoc`): `brew install protobuf` on macOS, `sudo apt-get install protobuf-compiler` on Debian/Ubuntu
+- The Protocol Buffers compiler (`protoc`), for the tests only: `brew install protobuf` on macOS, `sudo apt-get install protobuf-compiler` on Debian/Ubuntu. `src/generated/minikv.rs` is generated from `proto/kv.proto` and committed, so building minikv does not need `protoc`. After a change to `proto/kv.proto` or an upgrade of tonic or prost, run `make proto`; `tests/generated_proto.rs` fails until you do.
 - A C/C++ toolchain, because RocksDB is built from source: Xcode Command Line Tools on macOS, `build-essential` and `clang` on Debian/Ubuntu
 
 ```bash

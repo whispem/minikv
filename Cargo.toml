@@ -61,10 +61,9 @@ futures-util = "0.3"
 # Async traits of the tonic services
 async-trait = "0.1"
 
-[build-dependencies]
-tonic-build = "0.12"
 
 [dev-dependencies]
+tonic-build = "0.12"
 tempfile = "3.10"
 criterion = { version = "0.5", features = ["html_reports"] }
 tokio-test = "0.4"

@@ -13,9 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
 - The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
+- Building minikv no longer needs `protoc`: the code generated from `proto/kv.proto` is committed in `src/generated/minikv.rs`, and `build.rs` is gone. `make proto` regenerates it, and `tests/generated_proto.rs` fails when it does not match the proto file.
 
 ### Removed
 
+- **BREAKING:** the `Join`, `Heartbeat`, `Range`, `Batch` and `InstallSnapshot` RPCs of `CoordinatorInternal` and the `Stats` RPC of `VolumeInternal`, with their messages; no minikv node called them, `Join` wrote to the metadata without going through Raft, and `InstallSnapshot` only answered `unimplemented`.
 - **BREAKING:** the vector API: `POST /vector/upsert`, `POST /vector/query`, `GET /admin/vector/stats` and the `vector_index.json` file; the index was a JSON file rewritten on every upsert and was not replicated.
 - **BREAKING:** the watch API: `GET /watch/sse` and `GET /watch/ws`; events came only from the coordinator that served the write, and a subscriber that fell 100 events behind was disconnected.
 - **BREAKING:** `POST /transaction`; it was not atomic: a failed operation left the others applied. It now answers `410 Gone`.
