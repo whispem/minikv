@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **BREAKING:** the admin dashboard at `/admin/ui`; its pages read routes that 3.0.0 removes.
+- **BREAKING:** `GET /admin/replication/status`, `GET /admin/cdc/status`, `GET /admin/geo/status`, `GET /admin/plugins` and `POST /admin/plugins/:id/enable` and `/disable`; they reported modules that the coordinator never started.
+- **BREAKING (library):** the `common::admin_ui`, `backup`, `cdc`, `geo`, `io_uring`, `plugin`, `replication`, `tiering`, `tracing_middleware` and `storage` modules, and `NotImplemented::IO_URING`, `KAFKA_SINK` and `TIERING_COMPRESSION`; nothing in minikv used them.
 - **BREAKING:** the `/admin/keys` routes (create, list, get, revoke, delete); they created API keys that no route checked, and anyone could call them. Token authentication on the whole API replaces them in 3.0.0.
 - **BREAKING:** the audit log (`audit.log` in the data directory); every entry had the actor `unauthenticated`.
 - **BREAKING:** the `minikv_rate_limited_requests` metric; nothing rate-limited requests, so it stayed at 0.
