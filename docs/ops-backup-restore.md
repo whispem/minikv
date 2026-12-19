@@ -43,7 +43,7 @@ Expected: status started and a restore_id.
 
 - Confirm restore directory exists and contains restored files.
 - Compare key metadata count before and after if available.
-- Track operation in audit logs and metrics.
+- Track operation in metrics.
 
 ## 5. Drill cadence
 

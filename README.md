@@ -59,7 +59,6 @@ minikv is a distributed systems reference implementation and an extensible data 
 
 - Strong consistency: Raft-replicated metadata, two-phase commit to the volume servers, linearizable reads.
 - Durability: write-ahead logs, checksummed segments, persistent Raft log.
-- Security building blocks: API keys/JWT, RBAC, quotas, encryption.
 - Real-time pathway: watch/SSE.
 
 ## How it works
@@ -130,15 +129,6 @@ Storage and query paths:
 - Volume storage engine: append-only segments, WAL, CRC32 checksums, bloom filters, and an index rebuilt from the segments and the WAL at startup
 - RocksDB for coordinator metadata
 - Vector similarity endpoints with cosine top-k search
-
-Security and tenancy building blocks:
-
-- API keys (Argon2), JWT, RBAC
-- AES-256-GCM encryption
-- Tenant quotas and request rate limiting
-- Audit logging for admin operations
-
-These modules are implemented and tested on their own. Enforcing them on the HTTP API is planned for v2.1.0. The audit log already records the admin operations, with the actor `unauthenticated`.
 
 Library modules that nothing in minikv uses yet: cross-datacenter replication, change data capture, data tiering, geo routing, plugins and io_uring. Where one of them would report work that it does not do, it fails with a "not implemented" error.
 
