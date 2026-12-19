@@ -155,8 +155,7 @@ I had no formal tech background, but I wanted to understand how systems worked a
 - Docker Compose setup for dev/test
 - GitHub Actions for CI/CD
 - k6 benchmarks for real scenarios
-- Prometheus metrics endpoint (`/metrics`) and an alert rule
-- Grafana dashboards for cluster visibility
+- Prometheus metrics endpoint (`/metrics`)
 
 **Testing and Quality:**
 - End-to-end cluster test: 3 coordinators and 3 volumes, leader failover and restart

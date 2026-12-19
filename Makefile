@@ -1,4 +1,4 @@
-.PHONY: help build test ci smoke integration bench benchmark proto fmt fmt-check clippy docs doc-check pre-commit release-preflight release-preflight-full serve run-coord run-volume docker-build docker-up docker-down docker-logs otel-up otel-down bench-all bench-write bench-read clean
+.PHONY: help build test ci smoke integration bench benchmark proto fmt fmt-check clippy docs doc-check pre-commit release-preflight release-preflight-full serve run-coord run-volume docker-build docker-up docker-down docker-logs bench-all bench-write bench-read clean
 
 help:
 	@echo "minikv - Makefile targets:"
@@ -35,8 +35,6 @@ help:
 	@echo "  make docker-logs  - View logs from all Docker containers"
 	@echo ""
 	@echo "Observability:"
-	@echo "  make otel-up      - Start Jaeger, Prometheus, and Grafana stack"
-	@echo "  make otel-down    - Stop observability stack"
 	@echo ""
 	@echo "Benchmarks:"
 	@echo "  make bench-all    - Run all k6 benchmark scenarios"
@@ -132,12 +130,6 @@ docker-down:
 
 docker-logs:
 	docker-compose logs -f
-
-otel-up:
-	cd opentelemetry && docker-compose up -d
-
-otel-down:
-	cd opentelemetry && docker-compose down -v
 
 bench-all:
 	bash ./bench/run_all.sh
