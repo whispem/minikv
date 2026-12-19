@@ -171,7 +171,6 @@ pub struct MetricsRegistry {
     pub active_connections: Gauge,
     pub keys_with_ttl: Gauge,
     pub compressed_blobs: Gauge,
-    pub rate_limited_requests: Counter,
 
     start_time: Instant,
 }
@@ -187,7 +186,6 @@ impl MetricsRegistry {
             active_connections: Gauge::new(),
             keys_with_ttl: Gauge::new(),
             compressed_blobs: Gauge::new(),
-            rate_limited_requests: Counter::new(),
             start_time: Instant::now(),
         }
     }
@@ -262,15 +260,6 @@ impl MetricsRegistry {
         out.push_str("# HELP minikv_keys_with_ttl Number of keys with TTL\n");
         out.push_str("# TYPE minikv_keys_with_ttl gauge\n");
         writeln!(out, "minikv_keys_with_ttl {}", self.keys_with_ttl.get()).unwrap();
-
-        out.push_str("# HELP minikv_rate_limited_requests Total rate limited requests\n");
-        out.push_str("# TYPE minikv_rate_limited_requests counter\n");
-        writeln!(
-            out,
-            "minikv_rate_limited_requests {}",
-            self.rate_limited_requests.get()
-        )
-        .unwrap();
 
         out.push_str("# HELP minikv_uptime_seconds Server uptime in seconds\n");
         out.push_str("# TYPE minikv_uptime_seconds gauge\n");

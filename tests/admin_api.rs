@@ -90,7 +90,7 @@ async fn export_and_search_report_the_values_they_cannot_read() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_vector_index_and_the_audit_log_live_in_the_data_directory() {
+async fn the_vector_index_lives_in_the_data_directory() {
     let cluster = Cluster::start(0);
     cluster.wait_ready(0).await;
     let dir = cluster.dir.path();
@@ -127,18 +127,6 @@ async fn the_vector_index_and_the_audit_log_live_in_the_data_directory() {
     let mut ids: Vec<&String> = saved.as_object().unwrap().keys().collect();
     ids.sort();
     assert_eq!(ids, ["new", "old"]);
-
-    let response = post_json(
-        &cluster,
-        "/admin/keys",
-        json!({ "name": "ops-key", "role": "admin" }),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let audit = fs::read_to_string(dir.join("coord").join("audit.log")).unwrap();
-    let entry: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
-    assert_eq!(entry["actor"], "unauthenticated", "{}", entry);
-    assert!(!dir.join("audit.log").exists());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

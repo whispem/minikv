@@ -18,7 +18,7 @@ role = "coordinator"
 # shown are the defaults.
 bind_addr = "0.0.0.0:8000"   # HTTP API (--bind)
 grpc_addr = "0.0.0.0:8001"   # gRPC between the nodes (--grpc)
-db_path = "./coord-data"     # metadata, Raft log, vector index and audit log (--db)
+db_path = "./coord-data"     # metadata, Raft log and vector index (--db)
 peers = []                   # gRPC addresses of the other coordinators (--peers)
 replicas = 3                 # volumes that store each value (--replicas)
 

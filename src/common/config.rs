@@ -125,7 +125,7 @@ pub struct CoordinatorConfig {
     #[serde(default = "default_grpc_addr")]
     pub grpc_addr: SocketAddr,
 
-    /// Metadata, Raft log, vector index and audit log.
+    /// Metadata, Raft log and vector index.
     #[serde(default = "default_db_path")]
     pub db_path: PathBuf,
 
