@@ -84,7 +84,7 @@ Complete all sections to ensure traceability and reproducibility.
 
 ### Not Implemented in 2.0.2
 
-Nothing to validate: geo routing, data tiering, io_uring, and the verify, repair, compact, scale, backup and restore operations.
+Nothing to validate: the verify, repair, compact, scale, backup and restore operations.
 
 ## Attachments
 

@@ -238,9 +238,6 @@ Success criteria:
 Nothing to validate yet:
 
 - `POST /admin/verify` (planned for 2.1.0), `/admin/repair`, `/admin/compact` and `/admin/scale` (2.2.0), the backup and restore routes, and writes with `X-Minikv-TTL`: they answer `501`
-- Geo routing: `GET /admin/geo/status` answers `enabled: false`
-- Data tiering: bookkeeping only, no data moves
-- io_uring and the Kafka CDC sink: they fail with "not implemented"
 
 ## Execution Notes
 

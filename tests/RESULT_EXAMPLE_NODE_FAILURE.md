@@ -101,22 +101,6 @@ curl -s http://localhost:8000/metrics | head -n 40
 - [ ] `GET /admin/vector/stats` validated
 - [ ] Persistence across restart verified
 
-### Geo-Partitioning
-
-- [ ] Routing strategies validated
-- [ ] Failover validated
-- [ ] Geo-fencing validated (if configured)
-
-### Data Tiering
-
-- [ ] Tier transitions validated
-- [ ] Readability after movement validated
-
-### io_uring (Linux)
-
-- [ ] io_uring path active when enabled
-- [ ] Fallback path validated
-
 ### Reliability and Consistency
 
 - [x] Node failure recovery validated

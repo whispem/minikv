@@ -130,8 +130,6 @@ Storage and query paths:
 - RocksDB for coordinator metadata
 - Vector similarity endpoints with cosine top-k search
 
-Library modules that nothing in minikv uses yet: cross-datacenter replication, change data capture, data tiering, geo routing, plugins and io_uring. Where one of them would report work that it does not do, it fails with a "not implemented" error.
-
 APIs:
 
 - HTTP REST and S3-compatible endpoints (PUT, GET, DELETE)
@@ -231,7 +229,7 @@ Project layout:
 ```text
 src/
   bin/          # minikv, minikv-coord, minikv-volume
-  common/       # auth, backup, cdc, metrics, replication, ...
+  common/       # config, errors, hashing, metrics, Raft messages
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs
   ops/          # cluster operations, not implemented yet: each one returns an error
