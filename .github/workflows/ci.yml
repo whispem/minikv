@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup toolchain install
 
       - name: Install system dependencies
         run: |
@@ -29,20 +29,20 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Lint (clippy)
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
       - name: Docs
-        run: cargo doc --no-deps --all-features
+        run: cargo doc --locked --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings
 
       - name: Build
-        run: cargo build --release
+        run: cargo build --locked --release
 
       - name: Start minikv coordinator (background)
         run: |
-          cargo run --bin minikv-coord --release -- serve --id 1 &
+          cargo run --locked --bin minikv-coord --release -- serve --id 1 &
           sleep 5
 
       - name: Test
-        run: cargo test --release
+        run: cargo test --locked --release
