@@ -60,7 +60,7 @@ minikv is a distributed systems reference implementation and an extensible data 
 - Strong consistency: Raft-replicated metadata, two-phase commit to the volume servers, linearizable reads.
 - Durability: write-ahead logs, checksummed segments, persistent Raft log.
 - Security building blocks: API keys/JWT, RBAC, quotas, encryption.
-- Real-time and analytics pathways: watch/SSE and time-series APIs.
+- Real-time pathway: watch/SSE.
 
 ## How it works
 
@@ -129,7 +129,6 @@ Storage and query paths:
 
 - Volume storage engine: append-only segments, WAL, CRC32 checksums, bloom filters, and an index rebuilt from the segments and the WAL at startup
 - RocksDB for coordinator metadata
-- In-memory time-series engine with aggregation. The points live in the memory of the coordinator that received them: they are not replicated, and a restart loses them. There is no downsampling.
 - Vector similarity endpoints with cosine top-k search
 
 Security and tenancy building blocks:
@@ -237,18 +236,12 @@ End-to-end cluster test (3 coordinators, 3 volumes, leader failover):
 cargo test --release --test distributed_cluster -- --nocapture
 ```
 
-Two of the time-series integration tests expect a coordinator on port 8000, as in CI:
-
-```bash
-cargo run --release --bin minikv-coord -- serve --id 1
-```
-
 Project layout:
 
 ```text
 src/
   bin/          # minikv, minikv-coord, minikv-volume
-  common/       # auth, backup, cdc, metrics, replication, timeseries, ...
+  common/       # auth, backup, cdc, metrics, replication, ...
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs
   ops/          # cluster operations, not implemented yet: each one returns an error

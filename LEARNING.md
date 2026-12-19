@@ -118,9 +118,7 @@ I had no formal tech background, but I wanted to understand how systems worked a
 - S3-compatible API (PUT/GET/DELETE)
 - Watch/subscribe system (WebSocket and SSE) for real-time key change notifications
 
-**Time Series and Vectors:**
-- Time-series write and query APIs for event and metric workloads
-- Query-time filtering and aggregation for analytical use cases
+**Vectors:**
 - Vector upsert and similarity query endpoints (top-k)
 - Persistent vector index on coordinator disk for restart durability
 
