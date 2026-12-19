@@ -46,7 +46,6 @@ The v1.0.0 time-series API, vector search and Python SDK are unchanged. The Helm
 - [What is minikv](#what-is-minikv)
 - [How it works](#how-it-works)
 - [Quick Start](#quick-start)
-- [Python SDK](#python-sdk)
 - [Core Features](#core-features)
 - [Operations](#operations)
 - [Operations and Release Engineering](#operations-and-release-engineering)
@@ -115,28 +114,6 @@ curl -X PUT --data-binary "hello" http://127.0.0.1:8000/s3/demo/hello.txt
 curl http://127.0.0.1:8002/s3/demo/hello.txt
 curl http://127.0.0.1:8004/s3/demo/hello.txt
 ```
-
-## Python SDK
-
-Notebook-first SDK (preview) for data scientists and engineers:
-
-- Time-series write/query helpers
-- Vector upsert/query helpers
-- SSE change-stream consumption
-- Dataframe conversions (pandas, polars, pyarrow)
-
-Install and run example:
-
-```bash
-pip install -r sdk/python/requirements.txt
-python examples/data_science_quickstart.py
-```
-
-Files:
-
-- `sdk/python/minikv_client.py`
-- `sdk/python/README.md`
-- `examples/data_science_quickstart.py`
 
 ## Core Features
 
@@ -275,7 +252,6 @@ src/
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs
   ops/          # cluster operations, not implemented yet: each one returns an error
-sdk/python/     # notebook-first Python client preview
 docs/           # runbooks and release engineering docs
 ```
 
