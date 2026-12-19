@@ -6,7 +6,7 @@
 //!
 //! [`NotImplemented`] lists every feature that minikv announces but does not
 //! implement, including the HTTP ones (backups, restores, TTL) and the library
-//! ones (Kubernetes operator, io_uring, Kafka sink, downsampling, tiering
+//! ones (io_uring, Kafka sink, downsampling, tiering
 //! compression), so that the `501` bodies, the CLI messages and the library
 //! errors always agree.
 
@@ -82,11 +82,6 @@ impl NotImplemented {
     /// Expiration of objects through the `X-Minikv-TTL` header.
     pub const TTL: Self = Self {
         feature: "ttl",
-        roadmap: UNSCHEDULED,
-    };
-    /// The controller of the `MiniKVCluster` Kubernetes resources.
-    pub const K8S_OPERATOR: Self = Self {
-        feature: "kubernetes operator",
         roadmap: UNSCHEDULED,
     };
     /// Asynchronous I/O through Linux io_uring.

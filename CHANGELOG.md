@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
 - The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
 
+### Removed
+
+- **BREAKING (library):** the `common::k8s_operator` module, with `MiniKVClusterSpec` and `MiniKVController`; the controller only returned "not implemented".
+
 ---
 
 ## [2.0.2] - 2026-11-29
