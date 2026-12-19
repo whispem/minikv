@@ -19,7 +19,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync"
 tonic = { version = "0.12", features = ["tls"] }
 prost = "0.13"
 # HTTP server (public API)
-axum = { version = "0.7", features = ["ws"] }
+axum = "0.7"
 tower = { version = "0.5", features = ["util", "timeout"] }
 # Metadata store
 rocksdb = "0.25"
@@ -40,8 +40,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # CLI
 clap = { version = "4", features = ["derive"] }
-# Time utilities
-chrono = { version = "0.4", features = ["serde"] }
 # URL encoding
 percent-encoding = "2.3"
 # Byte utilities
@@ -60,7 +58,6 @@ rustls-pemfile = "2.2.0"
 # Compression (v0.5.0)
 lz4 = "1.28"
 futures-util = "0.3"
-async-stream = "0.3"
 # Async traits of the tonic services
 async-trait = "0.1"
 
