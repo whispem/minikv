@@ -40,7 +40,7 @@ enum Commands {
         #[arg(long, default_value = DEFAULT_COORDINATOR_GRPC_ADDR)]
         grpc: SocketAddr,
 
-        /// Directory of the metadata, Raft log, vector index and audit log.
+        /// Directory of the metadata, Raft log and vector index.
         #[arg(long, default_value = DEFAULT_COORDINATOR_DB_PATH)]
         db: PathBuf,
 

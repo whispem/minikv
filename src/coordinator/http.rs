@@ -2,10 +2,6 @@
 //!
 //! Provides REST, S3-compatible APIs.
 
-use std::time::Duration;
-
-use crate::common::auth::{KEY_STORE, Role};
-use crate::common::{AUDIT_LOGGER, AuditEventType};
 use async_stream::stream;
 use once_cell::sync::{Lazy, OnceCell};
 use std::collections::HashMap;
@@ -139,10 +135,6 @@ fn persist_vector_index() -> Result<(), String> {
 /// Header that asked for an expiration time. minikv does not implement TTLs.
 const TTL_HEADER: &str = "x-minikv-ttl";
 
-/// Actor of the audit entries written by this API: it does not authenticate
-/// its callers yet, so it cannot name them.
-const UNAUTHENTICATED: &str = "unauthenticated";
-
 /// Answers `501 Not Implemented` with the feature and the release planned for it.
 fn not_implemented(feature: NotImplemented) -> Response {
     (
@@ -208,197 +200,6 @@ impl IntoResponse for ObjectError {
             response.headers_mut().insert("x-minikv-leader", value);
         }
         response
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct CreateKeyRequest {
-    name: String,
-    #[serde(default = "default_tenant")]
-    tenant: String,
-    #[serde(default)]
-    role: String,
-    expires_in_secs: Option<u64>,
-}
-
-fn default_tenant() -> String {
-    "default".to_string()
-}
-
-#[derive(Debug, Serialize)]
-struct CreateKeyResponse {
-    id: String,
-    /// The plaintext API key (shown only once!)
-    key: String,
-    tenant: String,
-    role: String,
-    warning: String,
-}
-
-async fn admin_create_key(axum::Json(req): axum::Json<CreateKeyRequest>) -> impl IntoResponse {
-    let role = match req.role.to_lowercase().as_str() {
-        "admin" => Role::Admin,
-        "read_write" | "readwrite" | "rw" => Role::ReadWrite,
-        "read_only" | "readonly" | "ro" | "" => Role::ReadOnly,
-        _ => {
-            return (
-                StatusCode::BAD_REQUEST,
-                axum::Json(json!({
-                    "error": "Invalid role",
-                    "valid_roles": ["admin", "read_write", "read_only"]
-                })),
-            )
-                .into_response();
-        }
-    };
-
-    let expires_in = req.expires_in_secs.map(Duration::from_secs);
-
-    match KEY_STORE.generate_key(&req.name, &req.tenant, role, expires_in) {
-        Ok((id, key)) => {
-            let response = CreateKeyResponse {
-                id: id.clone(),
-                key,
-                tenant: req.tenant.clone(),
-                role: format!("{:?}", role),
-                warning: "Store this key securely - it cannot be retrieved again!".to_string(),
-            };
-            AUDIT_LOGGER.log_event(
-                AuditEventType::ApiKeyCreated,
-                UNAUTHENTICATED,
-                Some(id.clone()),
-                format!(
-                    "API key {} created for tenant {} with role {:?}",
-                    req.name, req.tenant, role
-                ),
-                None,
-            );
-            (StatusCode::CREATED, axum::Json(json!(response))).into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(json!({ "error": format!("{}", e) })),
-        )
-            .into_response(),
-    }
-}
-
-/// Query parameter: `?tenant=<tenant>` to filter by tenant.
-#[derive(Debug, Deserialize)]
-struct ListKeysQuery {
-    tenant: Option<String>,
-}
-
-async fn admin_list_keys(Query(query): Query<ListKeysQuery>) -> impl IntoResponse {
-    let keys = if let Some(tenant) = query.tenant {
-        KEY_STORE.list_keys_for_tenant(&tenant)
-    } else {
-        KEY_STORE.list_keys()
-    };
-
-    let safe_keys: Vec<serde_json::Value> = keys
-        .iter()
-        .map(|k| {
-            json!({
-                "id": k.id,
-                "name": k.name,
-                "tenant": k.tenant,
-                "role": format!("{:?}", k.role),
-                "active": k.active,
-                "created_at": k.created_at,
-                "expires_at": k.expires_at,
-                "last_used_at": k.last_used_at,
-            })
-        })
-        .collect();
-
-    axum::Json(json!({
-        "keys": safe_keys,
-        "total": safe_keys.len()
-    }))
-}
-
-async fn admin_get_key(Path(key_id): Path<String>) -> impl IntoResponse {
-    match KEY_STORE.get_key(&key_id) {
-        Some(k) => (
-            StatusCode::OK,
-            axum::Json(json!({
-                "id": k.id,
-                "name": k.name,
-                "tenant": k.tenant,
-                "role": format!("{:?}", k.role),
-                "active": k.active,
-                "created_at": k.created_at,
-                "expires_at": k.expires_at,
-                "last_used_at": k.last_used_at,
-            })),
-        )
-            .into_response(),
-        None => (
-            StatusCode::NOT_FOUND,
-            axum::Json(json!({ "error": "Key not found" })),
-        )
-            .into_response(),
-    }
-}
-
-async fn admin_revoke_key(Path(key_id): Path<String>) -> impl IntoResponse {
-    match KEY_STORE.revoke_key(&key_id) {
-        Ok(()) => {
-            AUDIT_LOGGER.log_event(
-                AuditEventType::ApiKeyRevoked,
-                UNAUTHENTICATED,
-                Some(key_id.clone()),
-                "API key revoked",
-                None,
-            );
-            let _ = WATCH_CHANNEL.send(KeyChangeEvent {
-                event: "revoke".to_string(),
-                key: key_id.clone(),
-                tenant: None,
-                timestamp: chrono::Utc::now().timestamp(),
-            });
-            (
-                StatusCode::OK,
-                axum::Json(json!({ "status": "revoked", "id": key_id })),
-            )
-                .into_response()
-        }
-        Err(e) => (
-            StatusCode::NOT_FOUND,
-            axum::Json(json!({ "error": format!("{}", e) })),
-        )
-            .into_response(),
-    }
-}
-
-async fn admin_delete_key(Path(key_id): Path<String>) -> impl IntoResponse {
-    match KEY_STORE.delete_key(&key_id) {
-        Ok(()) => {
-            AUDIT_LOGGER.log_event(
-                AuditEventType::ApiKeyDeleted,
-                UNAUTHENTICATED,
-                Some(key_id.clone()),
-                "API key deleted",
-                None,
-            );
-            let _ = WATCH_CHANNEL.send(KeyChangeEvent {
-                event: "delete".to_string(),
-                key: key_id.clone(),
-                tenant: None,
-                timestamp: chrono::Utc::now().timestamp(),
-            });
-            (
-                StatusCode::OK,
-                axum::Json(json!({ "status": "deleted", "id": key_id })),
-            )
-                .into_response()
-        }
-        Err(e) => (
-            StatusCode::NOT_FOUND,
-            axum::Json(json!({ "error": format!("{}", e) })),
-        )
-            .into_response(),
     }
 }
 
@@ -574,17 +375,6 @@ pub fn create_router(state: CoordState) -> Router {
         .route("/admin/status", axum::routing::get(admin_status))
         .route("/health/ready", axum::routing::get(health_ready))
         .route("/health/live", axum::routing::get(health_live))
-        .route("/admin/keys", axum::routing::post(admin_create_key))
-        .route("/admin/keys", axum::routing::get(admin_list_keys))
-        .route("/admin/keys/:key_id", axum::routing::get(admin_get_key))
-        .route(
-            "/admin/keys/:key_id/revoke",
-            axum::routing::post(admin_revoke_key),
-        )
-        .route(
-            "/admin/keys/:key_id",
-            axum::routing::delete(admin_delete_key),
-        )
         .route("/admin/import", axum::routing::post(admin_import))
         .route("/admin/export", axum::routing::get(admin_export))
         .route("/transaction", axum::routing::post(transaction_ops))
@@ -736,14 +526,6 @@ async fn admin_import(
         }
     }
 
-    AUDIT_LOGGER.log_event(
-        AuditEventType::System,
-        UNAUTHENTICATED,
-        None,
-        format!("Imported {} keys", success_count),
-        None,
-    );
-
     axum::Json(json!({
         "imported": success_count,
         "errors": errors
@@ -861,17 +643,6 @@ async fn transaction_ops(
             }
         }
     }
-
-    AUDIT_LOGGER.log_event(
-        AuditEventType::System,
-        UNAUTHENTICATED,
-        None,
-        format!(
-            "Transaction: {} of {} operations succeeded",
-            success_count, total_operations
-        ),
-        None,
-    );
 
     axum::Json(json!({
         "results": results,
@@ -1305,20 +1076,11 @@ async fn admin_enable_plugin(Path(plugin_id): Path<String>) -> impl IntoResponse
         .enable(&plugin_id)
         .await
     {
-        Ok(()) => {
-            AUDIT_LOGGER.log_event(
-                AuditEventType::System,
-                UNAUTHENTICATED,
-                Some(plugin_id.clone()),
-                "Enabled plugin".to_string(),
-                None,
-            );
-            (
-                StatusCode::OK,
-                axum::Json(json!({ "status": "enabled", "plugin_id": plugin_id })),
-            )
-                .into_response()
-        }
+        Ok(()) => (
+            StatusCode::OK,
+            axum::Json(json!({ "status": "enabled", "plugin_id": plugin_id })),
+        )
+            .into_response(),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             axum::Json(json!({ "error": format!("{}", e) })),
@@ -1332,20 +1094,11 @@ async fn admin_disable_plugin(Path(plugin_id): Path<String>) -> impl IntoRespons
         .disable(&plugin_id)
         .await
     {
-        Ok(()) => {
-            AUDIT_LOGGER.log_event(
-                AuditEventType::System,
-                UNAUTHENTICATED,
-                Some(plugin_id.clone()),
-                "Disabled plugin".to_string(),
-                None,
-            );
-            (
-                StatusCode::OK,
-                axum::Json(json!({ "status": "disabled", "plugin_id": plugin_id })),
-            )
-                .into_response()
-        }
+        Ok(()) => (
+            StatusCode::OK,
+            axum::Json(json!({ "status": "disabled", "plugin_id": plugin_id })),
+        )
+            .into_response(),
         Err(e) => (
             StatusCode::BAD_REQUEST,
             axum::Json(json!({ "error": format!("{}", e) })),
