@@ -61,7 +61,7 @@ rustls-pemfile = "2.2.0"
 lz4 = "1.28"
 futures-util = "0.3"
 async-stream = "0.3"
-# v0.8.0 - Plugin system and async traits
+# Async traits of the tonic services
 async-trait = "0.1"
 
 [build-dependencies]

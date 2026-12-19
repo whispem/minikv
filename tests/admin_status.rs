@@ -1,4 +1,4 @@
-//! The dashboard endpoint `/admin/status`.
+//! The status endpoint `/admin/status`.
 //!
 //! The coordinator runs in a temporary directory: the test writes nothing in
 //! the repository.
