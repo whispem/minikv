@@ -45,10 +45,6 @@ config-*.toml
 /vol*-data/
 /vol*-wal/
 
-# Python
-.venv/
-venv/
-__pycache__/
 
 # Editor settings
 .vscode/

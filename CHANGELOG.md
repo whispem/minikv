@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **BREAKING:** the Python SDK under `sdk/python/` and `examples/data_science_quickstart.py`; it was a preview, and its time-series, vector and change-stream helpers call APIs that 3.0.0 removes.
 - **BREAKING:** the `opentelemetry/` directory: its Jaeger, Prometheus and Grafana containers, the Grafana dashboard and the alert rule, and the `make otel-up` and `make otel-down` targets; minikv exports no traces. `/metrics` stays.
 - **BREAKING:** the Helm chart under `k8s/helm/`; it did not start a working cluster.
 - **BREAKING:** the manifests under `k8s/operator/`, `k8s/rbac/`, `k8s/crds/` and `k8s/examples/`; they were for a Kubernetes operator that did not exist.
