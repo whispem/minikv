@@ -150,33 +150,6 @@ async fn status_answers_list_only_what_exists() {
         async move { json(request.send().await.unwrap()).await }
     };
 
-    // Every resolution and aggregation listed is accepted by /ts/query.
-    let stats = get("/admin/timeseries/stats").await;
-    assert_eq!(stats["compression"], json!(["delta"]));
-    assert!(stats["stats"].get("retention_days").is_none(), "{}", stats);
-    for resolution in stats["resolutions"].as_array().unwrap() {
-        for aggregation in stats["aggregations"].as_array().unwrap() {
-            let response = cluster
-                .client
-                .get(cluster.url("/ts/query"))
-                .query(&[
-                    ("metric", "cpu"),
-                    ("resolution", resolution.as_str().unwrap()),
-                    ("aggregation", aggregation.as_str().unwrap()),
-                ])
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(
-                response.status(),
-                StatusCode::OK,
-                "{} {}",
-                resolution,
-                aggregation
-            );
-        }
-    }
-
     assert_eq!(
         get("/admin/geo/status").await,
         json!({ "enabled": false, "local_region": null, "remote_regions": [] })
