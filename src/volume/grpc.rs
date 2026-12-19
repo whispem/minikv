@@ -206,16 +206,6 @@ impl VolumeInternal for VolumeGrpcService {
         }))
     }
 
-    async fn stats(&self, _req: Request<StatsRequest>) -> Result<Response<StatsResponse>, Status> {
-        let stats = self.store.lock().unwrap().stats();
-        Ok(Response::new(StatsResponse {
-            total_keys: stats.total_keys as u64,
-            total_bytes: stats.total_bytes,
-            free_bytes: 0,
-            shards: vec![],
-        }))
-    }
-
     type PullStream = ReceiverStream<Result<Chunk, Status>>;
 }
 
