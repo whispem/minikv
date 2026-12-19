@@ -1,177 +1,47 @@
 //! HTTP API for the coordinator.
 //!
-//! Provides REST, S3-compatible APIs.
-
-use async_stream::stream;
-use once_cell::sync::{Lazy, OnceCell};
-use std::collections::HashMap;
-use std::convert::Infallible;
-use std::path::{Path as FsPath, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::broadcast;
-
-pub static WATCH_CHANNEL: Lazy<broadcast::Sender<KeyChangeEvent>> = Lazy::new(|| {
-    let (tx, _rx) = broadcast::channel(100);
-    tx
-});
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KeyChangeEvent {
-    pub event: String, // "put" | "delete" | "revoke"
-    pub key: String,
-    pub tenant: Option<String>,
-    pub timestamp: i64,
-}
-
-pub async fn watch_sse()
--> Sse<impl futures_util::Stream<Item = Result<axum::response::sse::Event, Infallible>>> {
-    let mut rx = WATCH_CHANNEL.subscribe();
-    let stream = stream! {
-        while let Ok(event) = rx.recv().await {
-            let data = serde_json::to_string(&event).unwrap();
-            yield Ok(axum::response::sse::Event::default().data(data));
-        }
-    };
-    Sse::new(stream)
-}
-
-pub async fn watch_ws(ws: WebSocketUpgrade) -> impl IntoResponse {
-    ws.on_upgrade(handle_ws)
-}
-
-async fn handle_ws(mut socket: WebSocket) {
-    let mut rx = WATCH_CHANNEL.subscribe();
-    while let Ok(event) = rx.recv().await {
-        let msg = serde_json::to_string(&event).unwrap();
-        if socket.send(Message::Text(msg)).await.is_err() {
-            break;
-        }
-    }
-}
-
-/// Where the vector index was kept before 2.0.1, relative to the working
-/// directory whatever `--db` said.
-const LEGACY_VECTOR_INDEX_PATH: &str = "./coord-data/vector_index.json";
-
-/// The directory where this API keeps its own files, set by [`set_data_dir`].
-static DATA_DIR: OnceCell<PathBuf> = OnceCell::new();
-static VECTOR_INDEX_LOADED: AtomicBool = AtomicBool::new(false);
-
-/// Keeps the files of the HTTP API (the vector index) in `dir`. The
-/// coordinator passes its `--db` directory. Without it, the vector index stays
-/// at its pre-2.0.1 place, `./coord-data/vector_index.json`. Returns `false`
-/// when a directory was already set.
-pub fn set_data_dir(dir: &FsPath) -> bool {
-    DATA_DIR.set(dir.to_path_buf()).is_ok()
-}
-
-fn vector_index_path() -> PathBuf {
-    match DATA_DIR.get() {
-        Some(dir) => dir.join("vector_index.json"),
-        None => PathBuf::from(LEGACY_VECTOR_INDEX_PATH),
-    }
-}
-
-static VECTOR_INDEX: Lazy<std::sync::RwLock<HashMap<String, VectorPoint>>> =
-    Lazy::new(|| std::sync::RwLock::new(HashMap::new()));
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct VectorPoint {
-    id: String,
-    values: Vec<f32>,
-    metadata: Option<serde_json::Value>,
-    updated_at: i64,
-}
-
-fn load_vector_index_if_needed() -> Result<(), String> {
-    if VECTOR_INDEX_LOADED.load(Ordering::SeqCst) {
-        return Ok(());
-    }
-
-    let path = vector_index_path();
-    let legacy = FsPath::new(LEGACY_VECTOR_INDEX_PATH);
-    // A coordinator upgraded from 2.0.0 finds its index at the old place; it
-    // is saved to the new one at the next upsert.
-    let source = if path.exists() {
-        Some(path.as_path())
-    } else if legacy.exists() {
-        tracing::info!(
-            "Loading the vector index from {}; it will be saved to {}",
-            legacy.display(),
-            path.display()
-        );
-        Some(legacy)
-    } else {
-        None
-    };
-    if let Some(source) = source {
-        let content = std::fs::read_to_string(source)
-            .map_err(|e| format!("failed to read vector index: {}", e))?;
-        let parsed: HashMap<String, VectorPoint> = serde_json::from_str(&content)
-            .map_err(|e| format!("failed to parse vector index: {}", e))?;
-        let mut index = VECTOR_INDEX.write().unwrap();
-        *index = parsed;
-    }
-
-    VECTOR_INDEX_LOADED.store(true, Ordering::SeqCst);
-    Ok(())
-}
-
-fn persist_vector_index() -> Result<(), String> {
-    let path = vector_index_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create vector index directory: {}", e))?;
-    }
-
-    let index = VECTOR_INDEX.read().unwrap();
-    let content = serde_json::to_string_pretty(&*index)
-        .map_err(|e| format!("failed to serialize vector index: {}", e))?;
-    std::fs::write(&path, content).map_err(|e| format!("failed to write vector index: {}", e))?;
-
-    Ok(())
-}
+//! Serves the key-value and S3 routes, the volume heartbeats, the health
+//! checks, `/admin/status` and `/metrics`.
 
 /// Header that asked for an expiration time. minikv does not implement TTLs.
 const TTL_HEADER: &str = "x-minikv-ttl";
 
-/// Answers `501 Not Implemented` with the feature and the release planned for it.
-fn not_implemented(feature: NotImplemented) -> Response {
+/// Single-segment routes that took a JSON body until 2.0.2. Since `/:key`
+/// matches them, a client still calling them would otherwise store its
+/// request body under that key and get a success.
+const REMOVED_WRITE_ROUTES: [&str; 2] = ["batch", "transaction"];
+
+fn route_removed(route: &str) -> Response {
     (
-        StatusCode::NOT_IMPLEMENTED,
+        StatusCode::GONE,
         axum::Json(json!({
-            "error": "not implemented",
-            "feature": feature.feature,
-            "roadmap": feature.roadmap,
+            "error": format!("/{} was removed in 3.0.0", route),
         })),
     )
         .into_response()
 }
 
-async fn admin_repair() -> Response {
-    not_implemented(NotImplemented::REPAIR)
-}
-
-async fn admin_compact() -> Response {
-    not_implemented(NotImplemented::COMPACT)
-}
-
-async fn admin_verify() -> Response {
-    not_implemented(NotImplemented::VERIFY)
-}
-
-async fn admin_scale() -> Response {
-    not_implemented(NotImplemented::SCALE)
+/// Answers `501 Not Implemented` to a write that asks for an expiration
+/// time, rather than storing the value without one.
+fn ttl_not_implemented() -> Response {
+    (
+        StatusCode::NOT_IMPLEMENTED,
+        axum::Json(json!({
+            "error": "not implemented",
+            "feature": "ttl",
+            "roadmap": "unscheduled",
+        })),
+    )
+        .into_response()
 }
 
 use axum::{
     Router,
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -179,9 +49,7 @@ use crate::coordinator::metadata::MetadataStore;
 use crate::coordinator::objects::{ObjectError, ObjectStore, VolumeHeartbeat};
 use crate::coordinator::placement::PlacementManager;
 use crate::coordinator::raft_node::{RaftNode, RaftRole};
-use crate::ops::NotImplemented;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::response::{Response, Sse};
+use axum::response::Response;
 
 impl IntoResponse for ObjectError {
     fn into_response(self) -> Response {
@@ -211,15 +79,6 @@ pub struct CoordState {
     pub objects: ObjectStore,
 }
 
-fn notify_change(event: &str, key: &str) {
-    let _ = WATCH_CHANNEL.send(KeyChangeEvent {
-        event: event.to_string(),
-        key: key.to_string(),
-        tenant: Some("default".to_string()),
-        timestamp: chrono::Utc::now().timestamp(),
-    });
-}
-
 async fn s3_put_object(
     State(state): State<CoordState>,
     Path((bucket, key)): Path<(String, String)>,
@@ -227,25 +86,22 @@ async fn s3_put_object(
     body: Bytes,
 ) -> Response {
     if headers.contains_key(TTL_HEADER) {
-        return not_implemented(NotImplemented::TTL);
+        return ttl_not_implemented();
     }
     let full_key = format!("{}/{}", bucket, key);
 
     match state.objects.put(&full_key, body.to_vec()).await {
-        Ok(stored) => {
-            notify_change("put", &full_key);
-            (
-                StatusCode::OK,
-                format!(
-                    "PUT S3 {}/{} committed via 2PC on {} volume(s) ({} bytes)",
-                    bucket,
-                    key,
-                    stored.replicas.len(),
-                    stored.size
-                ),
-            )
-                .into_response()
-        }
+        Ok(stored) => (
+            StatusCode::OK,
+            format!(
+                "PUT S3 {}/{} committed via 2PC on {} volume(s) ({} bytes)",
+                bucket,
+                key,
+                stored.replicas.len(),
+                stored.size
+            ),
+        )
+            .into_response(),
         Err(e) => e.into_response(),
     }
 }
@@ -272,10 +128,7 @@ async fn s3_delete_object(
 ) -> Response {
     let full_key = format!("{}/{}", bucket, key);
     match state.objects.delete(&full_key).await {
-        Ok(()) => {
-            notify_change("delete", &full_key);
-            StatusCode::NO_CONTENT.into_response()
-        }
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(ObjectError::NotFound) => (
             StatusCode::NOT_FOUND,
             format!("S3 object {}/{} not found", bucket, key),
@@ -292,22 +145,22 @@ async fn kv_put(
     body: Bytes,
 ) -> Response {
     if headers.contains_key(TTL_HEADER) {
-        return not_implemented(NotImplemented::TTL);
+        return ttl_not_implemented();
+    }
+    if REMOVED_WRITE_ROUTES.contains(&key.as_str()) {
+        return route_removed(&key);
     }
     match state.objects.put(&key, body.to_vec()).await {
-        Ok(stored) => {
-            notify_change("put", &key);
-            (
-                StatusCode::OK,
-                format!(
-                    "PUT {} committed via 2PC on {} volume(s) ({} bytes)",
-                    key,
-                    stored.replicas.len(),
-                    stored.size
-                ),
-            )
-                .into_response()
-        }
+        Ok(stored) => (
+            StatusCode::OK,
+            format!(
+                "PUT {} committed via 2PC on {} volume(s) ({} bytes)",
+                key,
+                stored.replicas.len(),
+                stored.size
+            ),
+        )
+            .into_response(),
         Err(e) => e.into_response(),
     }
 }
@@ -321,10 +174,7 @@ async fn kv_get(State(state): State<CoordState>, Path(key): Path<String>) -> Res
 
 async fn kv_delete(State(state): State<CoordState>, Path(key): Path<String>) -> Response {
     match state.objects.delete(&key).await {
-        Ok(()) => {
-            notify_change("delete", &key);
-            (StatusCode::OK, format!("DELETE {} succeeded", key)).into_response()
-        }
+        Ok(()) => (StatusCode::OK, format!("DELETE {} succeeded", key)).into_response(),
         Err(e) => e.into_response(),
     }
 }
@@ -349,8 +199,6 @@ async fn volume_heartbeat(
 
 pub fn create_router(state: CoordState) -> Router {
     Router::new()
-        .route("/watch/sse", axum::routing::get(watch_sse))
-        .route("/watch/ws", axum::routing::get(watch_ws))
         .route(
             "/s3/:bucket/:key",
             axum::routing::put(s3_put_object)
@@ -368,37 +216,10 @@ pub fn create_router(state: CoordState) -> Router {
             "/internal/volumes/heartbeat",
             axum::routing::post(volume_heartbeat),
         )
-        .route("/admin/repair", axum::routing::post(admin_repair))
-        .route("/admin/compact", axum::routing::post(admin_compact))
-        .route("/admin/verify", axum::routing::post(admin_verify))
-        .route("/admin/scale", axum::routing::post(admin_scale))
         .route("/admin/status", axum::routing::get(admin_status))
         .route("/health/ready", axum::routing::get(health_ready))
         .route("/health/live", axum::routing::get(health_live))
-        .route("/admin/import", axum::routing::post(admin_import))
-        .route("/admin/export", axum::routing::get(admin_export))
-        .route("/transaction", axum::routing::post(transaction_ops))
-        .route("/search", axum::routing::get(search_keys))
         .route("/metrics", axum::routing::get(metrics))
-        .route("/range", axum::routing::get(range_query))
-        .route("/batch", axum::routing::post(batch_ops))
-        .route("/admin/backup", axum::routing::post(admin_create_backup))
-        .route("/admin/backups", axum::routing::get(admin_list_backups))
-        .route(
-            "/admin/backups/:backup_id",
-            axum::routing::get(admin_get_backup),
-        )
-        .route(
-            "/admin/backups/:backup_id",
-            axum::routing::delete(admin_delete_backup),
-        )
-        .route("/admin/restore", axum::routing::post(admin_restore))
-        .route("/vector/upsert", axum::routing::post(vector_upsert))
-        .route("/vector/query", axum::routing::post(vector_query))
-        .route(
-            "/admin/vector/stats",
-            axum::routing::get(admin_vector_stats),
-        )
         .with_state(state)
 }
 
@@ -478,357 +299,6 @@ async fn admin_status(State(state): State<CoordState>) -> impl IntoResponse {
         "volume_ids": volume_ids,
         "nb_s3_objects": nb_s3_objects
     }))
-}
-
-#[derive(Deserialize)]
-struct ImportRequest {
-    entries: Vec<KeyValueEntry>,
-}
-
-#[derive(Deserialize)]
-struct KeyValueEntry {
-    key: String,
-    value: String,
-}
-
-async fn admin_import(
-    State(state): State<CoordState>,
-    axum::Json(req): axum::Json<ImportRequest>,
-) -> impl IntoResponse {
-    let mut success_count = 0;
-    let mut errors: Vec<String> = Vec::new();
-
-    for entry in req.entries {
-        match state
-            .objects
-            .put(&entry.key, entry.value.into_bytes())
-            .await
-        {
-            Ok(_) => success_count += 1,
-            Err(e) => errors.push(format!("{}: {}", entry.key, e)),
-        }
-    }
-
-    axum::Json(json!({
-        "imported": success_count,
-        "errors": errors
-    }))
-}
-
-/// Streams every key as newline-delimited JSON: `{"key", "value"}`, or
-/// `{"key", "error"}` when the value cannot be read. Values are decoded as
-/// UTF-8, with invalid bytes replaced.
-async fn admin_export(State(state): State<CoordState>) -> impl IntoResponse {
-    let keys = match state.metadata.list_keys() {
-        Ok(keys) => keys,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("list_keys error: {}", e),
-            )
-                .into_response();
-        }
-    };
-
-    let objects = state.objects.clone();
-    let body = stream! {
-        for key in keys {
-            let entry = match objects.get(&key).await {
-                Ok(value) => json!({
-                    "key": key,
-                    "value": String::from_utf8_lossy(&value)
-                }),
-                Err(e) => json!({
-                    "key": key,
-                    "error": e.to_string()
-                }),
-            };
-            yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!("{}\n", entry)));
-        }
-    };
-
-    (
-        StatusCode::OK,
-        [("content-type", "application/x-ndjson")],
-        axum::body::Body::from_stream(body),
-    )
-        .into_response()
-}
-
-#[derive(Deserialize)]
-struct TransactionRequest {
-    operations: Vec<Operation>,
-}
-
-#[derive(Deserialize)]
-struct Operation {
-    op: String, // "put" or "delete"
-    key: String,
-    value: Option<String>,
-}
-
-/// Runs the operations one after the other. It is not atomic: a failed
-/// operation does not undo the ones before it, and each operation reports its
-/// own result. Deleting a missing key counts as a success.
-async fn transaction_ops(
-    State(state): State<CoordState>,
-    axum::Json(req): axum::Json<TransactionRequest>,
-) -> impl IntoResponse {
-    let mut results = Vec::new();
-    let mut success_count = 0;
-    let total_operations = req.operations.len();
-
-    for op in &req.operations {
-        match op.op.as_str() {
-            "put" => {
-                if let Some(ref value) = op.value {
-                    let outcome = state.objects.put(&op.key, value.clone().into_bytes()).await;
-                    if outcome.is_ok() {
-                        success_count += 1;
-                    }
-                    results.push(TransactionResult {
-                        op: op.op.clone(),
-                        key: op.key.clone(),
-                        success: outcome.is_ok(),
-                        error: outcome.err().map(|e| e.to_string()),
-                    });
-                } else {
-                    results.push(TransactionResult {
-                        op: op.op.clone(),
-                        key: op.key.clone(),
-                        success: false,
-                        error: Some("value required for put".to_string()),
-                    });
-                }
-            }
-            "delete" => {
-                let outcome = match state.objects.delete(&op.key).await {
-                    Err(ObjectError::NotFound) => Ok(()),
-                    other => other,
-                };
-                if outcome.is_ok() {
-                    success_count += 1;
-                }
-                results.push(TransactionResult {
-                    op: op.op.clone(),
-                    key: op.key.clone(),
-                    success: outcome.is_ok(),
-                    error: outcome.err().map(|e| e.to_string()),
-                });
-            }
-            _ => {
-                results.push(TransactionResult {
-                    op: op.op.clone(),
-                    key: op.key.clone(),
-                    success: false,
-                    error: Some("unknown operation".to_string()),
-                });
-            }
-        }
-    }
-
-    axum::Json(json!({
-        "results": results,
-        "total_operations": total_operations,
-        "successful_operations": success_count
-    }))
-}
-
-#[derive(Deserialize)]
-struct SearchQuery {
-    value: String,
-}
-
-/// Whether `needle` appears in `haystack`, byte for byte.
-fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    needle.is_empty()
-        || haystack
-            .windows(needle.len())
-            .any(|window| window == needle)
-}
-
-/// Lists the keys whose value contains `value`, compared byte for byte. The
-/// keys whose value cannot be read are listed under `unreadable`, with the
-/// error.
-async fn search_keys(
-    State(state): State<CoordState>,
-    Query(params): Query<SearchQuery>,
-) -> Response {
-    let keys = match state.metadata.list_keys() {
-        Ok(keys) => keys,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(json!({ "error": format!("list_keys error: {}", e) })),
-            )
-                .into_response();
-        }
-    };
-    let mut matching_keys = Vec::new();
-    let mut unreadable = Vec::new();
-    for key in keys {
-        match state.objects.get(&key).await {
-            Ok(value) => {
-                if contains_bytes(&value, params.value.as_bytes()) {
-                    matching_keys.push(key);
-                }
-            }
-            Err(e) => unreadable.push(json!({ "key": key, "error": e.to_string() })),
-        }
-    }
-    axum::Json(json!({
-        "query": params.value,
-        "matching_keys": matching_keys,
-        "total_matches": matching_keys.len(),
-        "unreadable": unreadable
-    }))
-    .into_response()
-}
-
-#[derive(Serialize)]
-struct TransactionResult {
-    op: String,
-    key: String,
-    success: bool,
-    error: Option<String>,
-}
-
-/// Query of `GET /range?start=...&end=...&include_values=...`.
-#[derive(Deserialize)]
-struct RangeQuery {
-    start: String,
-    end: String,
-    include_values: Option<bool>,
-}
-
-/// Lists the keys between `start` and `end`, both included. With
-/// `include_values=true`, `values` holds the metadata of each key (replicas,
-/// size, BLAKE3, timestamps), not the stored values; clients depend on this
-/// shape.
-async fn range_query(
-    State(state): State<CoordState>,
-    Query(params): Query<RangeQuery>,
-) -> impl IntoResponse {
-    let keys = match state.metadata.list_keys() {
-        Ok(keys) => keys,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("list_keys error: {}", e),
-            );
-        }
-    };
-    let mut filtered: Vec<String> = keys
-        .into_iter()
-        .filter(|k| k >= &params.start && k <= &params.end)
-        .collect();
-    filtered.sort();
-    if params.include_values.unwrap_or(false) {
-        let mut values = Vec::new();
-        for k in &filtered {
-            match state.metadata.get_key(k) {
-                Ok(Some(meta)) => values.push(serde_json::to_value(&meta).unwrap_or(json!(null))),
-                _ => values.push(json!(null)),
-            }
-        }
-        (
-            StatusCode::OK,
-            serde_json::to_string(&json!({ "keys": filtered, "values": values })).unwrap(),
-        )
-    } else {
-        (
-            StatusCode::OK,
-            serde_json::to_string(&json!({ "keys": filtered })).unwrap(),
-        )
-    }
-}
-
-#[derive(Deserialize)]
-struct BatchOpReq {
-    op: String, // "put", "get", "delete"
-    key: String,
-    value: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct BatchReq {
-    ops: Vec<BatchOpReq>,
-}
-
-#[derive(Serialize)]
-struct BatchResultResp {
-    ok: bool,
-    key: String,
-    value: Option<String>,
-    error: Option<String>,
-}
-
-async fn batch_ops(
-    State(state): State<CoordState>,
-    axum::Json(req): axum::Json<BatchReq>,
-) -> impl IntoResponse {
-    let mut results = Vec::new();
-    for op in req.ops {
-        match op.op.as_str() {
-            "put" => {
-                if let Some(val) = op.value {
-                    let r = state.objects.put(&op.key, val.into_bytes()).await;
-                    results.push(BatchResultResp {
-                        ok: r.is_ok(),
-                        key: op.key,
-                        value: None,
-                        error: r.err().map(|e| format!("{}", e)),
-                    });
-                } else {
-                    results.push(BatchResultResp {
-                        ok: false,
-                        key: op.key,
-                        value: None,
-                        error: Some("Missing value for put".to_string()),
-                    });
-                }
-            }
-            "get" => {
-                let r = state.objects.get(&op.key).await;
-                match r {
-                    Ok(value) => results.push(BatchResultResp {
-                        ok: true,
-                        key: op.key,
-                        value: Some(String::from_utf8_lossy(&value).into_owned()),
-                        error: None,
-                    }),
-                    Err(ObjectError::NotFound) => results.push(BatchResultResp {
-                        ok: false,
-                        key: op.key,
-                        value: None,
-                        error: Some("Not found".to_string()),
-                    }),
-                    Err(e) => results.push(BatchResultResp {
-                        ok: false,
-                        key: op.key,
-                        value: None,
-                        error: Some(format!("{}", e)),
-                    }),
-                }
-            }
-            "delete" => {
-                let r = state.objects.delete(&op.key).await;
-                results.push(BatchResultResp {
-                    ok: r.is_ok(),
-                    key: op.key,
-                    value: None,
-                    error: r.err().map(|e| format!("{}", e)),
-                });
-            }
-            _ => results.push(BatchResultResp {
-                ok: false,
-                key: op.key,
-                value: None,
-                error: Some("Unknown op".to_string()),
-            }),
-        }
-    }
-    axum::Json(json!({ "results": results }))
 }
 
 /// Escapes a label value of the Prometheus text format.
@@ -967,191 +437,4 @@ pub async fn metrics(State(state): State<CoordState>) -> impl IntoResponse {
         )],
         out,
     )
-}
-
-// Backups and restores are not implemented: `BackupManager` only creates empty
-// directories and a manifest, and nothing initializes it in the coordinator.
-
-async fn admin_create_backup() -> Response {
-    not_implemented(NotImplemented::BACKUP)
-}
-
-async fn admin_list_backups() -> Response {
-    not_implemented(NotImplemented::BACKUP)
-}
-
-async fn admin_get_backup() -> Response {
-    not_implemented(NotImplemented::BACKUP)
-}
-
-async fn admin_delete_backup() -> Response {
-    not_implemented(NotImplemented::BACKUP)
-}
-
-async fn admin_restore() -> Response {
-    not_implemented(NotImplemented::RESTORE)
-}
-
-#[derive(Debug, Deserialize)]
-struct VectorUpsertRequest {
-    id: String,
-    values: Vec<f32>,
-    metadata: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct VectorQueryRequest {
-    vector: Vec<f32>,
-    top_k: Option<usize>,
-}
-
-#[derive(Debug, Serialize)]
-struct VectorMatch {
-    id: String,
-    score: f32,
-    metadata: Option<serde_json::Value>,
-}
-
-fn cosine_similarity(a: &[f32], b: &[f32]) -> Option<f32> {
-    if a.is_empty() || b.is_empty() || a.len() != b.len() {
-        return None;
-    }
-
-    let mut dot = 0.0f32;
-    let mut norm_a = 0.0f32;
-    let mut norm_b = 0.0f32;
-    for i in 0..a.len() {
-        dot += a[i] * b[i];
-        norm_a += a[i] * a[i];
-        norm_b += b[i] * b[i];
-    }
-
-    if norm_a == 0.0 || norm_b == 0.0 {
-        return None;
-    }
-    Some(dot / (norm_a.sqrt() * norm_b.sqrt()))
-}
-
-async fn vector_upsert(axum::Json(req): axum::Json<VectorUpsertRequest>) -> impl IntoResponse {
-    if let Err(e) = load_vector_index_if_needed() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(json!({ "error": e })),
-        )
-            .into_response();
-    }
-
-    if req.id.trim().is_empty() || req.values.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            axum::Json(json!({
-                "error": "id and non-empty values are required"
-            })),
-        )
-            .into_response();
-    }
-
-    let point = VectorPoint {
-        id: req.id.clone(),
-        values: req.values,
-        metadata: req.metadata,
-        updated_at: chrono::Utc::now().timestamp(),
-    };
-
-    let mut index = VECTOR_INDEX.write().unwrap();
-    index.insert(req.id.clone(), point);
-    drop(index);
-
-    if let Err(e) = persist_vector_index() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(json!({ "error": e })),
-        )
-            .into_response();
-    }
-
-    let index = VECTOR_INDEX.read().unwrap();
-
-    (
-        StatusCode::OK,
-        axum::Json(json!({
-            "status": "upserted",
-            "id": req.id,
-            "total_vectors": index.len()
-        })),
-    )
-        .into_response()
-}
-
-async fn vector_query(axum::Json(req): axum::Json<VectorQueryRequest>) -> impl IntoResponse {
-    if let Err(e) = load_vector_index_if_needed() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            axum::Json(json!({ "error": e })),
-        )
-            .into_response();
-    }
-
-    if req.vector.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            axum::Json(json!({ "error": "vector must be non-empty" })),
-        )
-            .into_response();
-    }
-
-    let top_k = req.top_k.unwrap_or(10).clamp(1, 100);
-    let index = VECTOR_INDEX.read().unwrap();
-
-    let mut matches: Vec<VectorMatch> = index
-        .values()
-        .filter_map(|point| {
-            cosine_similarity(&req.vector, &point.values).map(|score| VectorMatch {
-                id: point.id.clone(),
-                score,
-                metadata: point.metadata.clone(),
-            })
-        })
-        .collect();
-
-    matches.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    matches.truncate(top_k);
-
-    (
-        StatusCode::OK,
-        axum::Json(json!({
-            "matches": matches,
-            "top_k": top_k,
-            "total_indexed": index.len()
-        })),
-    )
-        .into_response()
-}
-
-async fn admin_vector_stats() -> impl IntoResponse {
-    if let Err(e) = load_vector_index_if_needed() {
-        return axum::Json(json!({
-            "enabled": false,
-            "error": e
-        }));
-    }
-
-    let index = VECTOR_INDEX.read().unwrap();
-    let dims = index
-        .values()
-        .next()
-        .map(|point| point.values.len())
-        .unwrap_or(0);
-
-    axum::Json(json!({
-        "enabled": true,
-        "index_type": "persistent_flat",
-        "vectors": index.len(),
-        "dimensions": dims,
-        "path": vector_index_path().display().to_string()
-    }))
 }
