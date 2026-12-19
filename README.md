@@ -201,8 +201,6 @@ The `minikv` CLI exits with:
 Observability:
 
 - Prometheus metrics at `/metrics` (text format 0.0.4): live volumes, keys and bytes per volume, Raft role, term and commit index, uptime
-- Grafana dashboard provisioning
-- One alert rule in `opentelemetry/prometheus-alerts.yml`: no healthy volume for 2 minutes
 
 Runbooks:
 
@@ -277,7 +275,6 @@ src/
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs
   ops/          # cluster operations, not implemented yet: each one returns an error
-opentelemetry/  # Prometheus, Grafana and Jaeger containers (minikv exports no traces)
 sdk/python/     # notebook-first Python client preview
 docs/           # runbooks and release engineering docs
 ```
