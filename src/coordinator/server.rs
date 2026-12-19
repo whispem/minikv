@@ -81,7 +81,7 @@ impl Coordinator {
             Box::pin(axum::serve(http_listener, http_router.clone()).into_future())
         };
 
-        let grpc_service = CoordGrpcService::with_raft(raft.clone(), objects);
+        let grpc_service = CoordGrpcService::with_raft(raft.clone());
         let grpc_listener = tokio::net::TcpListener::bind(self.config.grpc_addr).await?;
         let grpc_incoming =
             tonic::transport::server::TcpIncoming::from_listener(grpc_listener, true, None)

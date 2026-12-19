@@ -13,70 +13,16 @@ service VolumeInternal {
   rpc Pull(PullRequest) returns (stream Chunk);
   rpc Delete(DeleteRequest) returns (DeleteResponse);
   
-  // Health & admin
+  // Health
   rpc Ping(PingRequest) returns (PingResponse);
-  rpc Stats(StatsRequest) returns (StatsResponse);
 }
 
-// Coordinator service (Raft between coordinators, plus registration, range and
-// batch RPCs)
+// Coordinator service (Raft between coordinators)
 service CoordinatorInternal {
   // Raft RPCs
   rpc RequestVote(VoteRequest) returns (VoteResponse);
   rpc AppendEntries(AppendRequest) returns (AppendResponse);
-  rpc InstallSnapshot(SnapshotRequest) returns (SnapshotResponse);
   rpc ReadIndex(ReadIndexRequest) returns (ReadIndexResponse);
-
-  // Volume registration. The minikv volume servers do not use these two RPCs:
-  // they send their heartbeats to POST /internal/volumes/heartbeat on every
-  // coordinator. Kept for wire compatibility.
-  rpc Join(JoinRequest) returns (JoinResponse);
-  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
-
-  // Range queries and batch operations
-  rpc Range(RangeRequest) returns (RangeResponse);
-  rpc Batch(BatchRequest) returns (BatchResponse);
-}
-
-// ===== Range Query Messages =====
-message RangeRequest {
-  string start = 1;
-  string end = 2;
-  bool include_values = 3;
-}
-
-message RangeResponse {
-  repeated string keys = 1;
-  // With include_values: the bincode-encoded metadata of each key (replicas,
-  // size, BLAKE3, timestamps), not the stored values.
-  repeated bytes values = 2;
-}
-
-// ===== Batch Operation Messages =====
-message BatchRequest {
-  repeated BatchOp ops = 1;
-}
-
-message BatchOp {
-  enum Type {
-    PUT = 0;
-    GET = 1;
-    DELETE = 2;
-  }
-  Type type = 1;
-  string key = 2;
-  bytes value = 3;
-}
-
-message BatchResponse {
-  repeated BatchResult results = 1;
-}
-
-message BatchResult {
-  bool ok = 1;
-  string key = 2;
-  bytes value = 3;
-  string error = 4;
 }
 
 // ===== 2PC Messages =====
@@ -143,15 +89,6 @@ message PingResponse {
   uint64 total_bytes = 4;
 }
 
-message StatsRequest {}
-
-message StatsResponse {
-  uint64 total_keys = 1;
-  uint64 total_bytes = 2;
-  uint64 free_bytes = 3; // Not measured: always 0.
-  repeated string shards = 4; // Reserved: always empty, volumes have no shards.
-}
-
 // ===== Raft Messages =====
 
 message VoteRequest {
@@ -181,18 +118,6 @@ message AppendResponse {
   uint64 conflict_index = 3;
 }
 
-message SnapshotRequest {
-  uint64 term = 1;
-  string leader_id = 2;
-  uint64 last_included_index = 3;
-  uint64 last_included_term = 4;
-  bytes data = 5;
-}
-
-message SnapshotResponse {
-  uint64 term = 1;
-}
-
 message ReadIndexRequest {}
 
 message ReadIndexResponse {
@@ -205,29 +130,4 @@ message LogEntry {
   uint64 term = 1;
   uint64 index = 2;
   bytes data = 3;
-}
-
-// ===== Coordinator Messages =====
-
-message JoinRequest {
-  string volume_id = 1;
-  string address = 2;
-  repeated string shards = 3; // Reserved: stored, never used for placement.
-}
-
-message JoinResponse {
-  bool ok = 1;
-  string cluster_id = 2;
-}
-
-message HeartbeatRequest {
-  string volume_id = 1;
-  uint64 total_keys = 2;
-  uint64 total_bytes = 3;
-  uint64 free_bytes = 4; // Not measured: always 0.
-}
-
-message HeartbeatResponse {
-  bool ok = 1;
-  repeated string commands = 2; // [] for a registered volume, ["join"] otherwise.
 }
