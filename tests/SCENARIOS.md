@@ -233,16 +233,6 @@ Success criteria:
 
 `scripts/benchmark.sh` starts its own cluster and sends its requests to the leader. The scenarios under `bench/` target one coordinator (`make bench-all` starts a cluster of one coordinator and one volume). All of them count only `200` as a success.
 
-## Modules Not Yet Enforced on the HTTP API
-
-These are implemented and covered by their own unit tests, but the HTTP API does not apply them yet. Validate them with `cargo test --lib` rather than through the API, and treat any end-to-end scenario for them as a v2.1.0 item:
-
-- Authentication (API keys with Argon2, JWT) and RBAC
-- Tenant quotas and request rate limiting
-- AES-256-GCM encryption: nothing encrypts data at rest
-
-The audit log does record the admin operations, with the actor `unauthenticated`.
-
 ## Not Implemented
 
 Nothing to validate yet:

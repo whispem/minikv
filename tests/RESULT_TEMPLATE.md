@@ -74,7 +74,6 @@ Complete all sections to ensure traceability and reproducibility.
 ### Operations and Security
 
 - [ ] Admin operations that are not implemented answer `501`
-- [ ] Audit logging validated
 - [ ] Volume restart: deleted keys stay deleted
 
 ### Watch and Subscribe

@@ -126,7 +126,6 @@ curl -s http://localhost:8000/metrics | head -n 40
 ### Operations and Security
 
 - [ ] Compaction and repair safety validated
-- [ ] Audit logging validated
 - [ ] Persistent backend restart durability validated
 
 ### Watch and Subscribe

@@ -130,14 +130,6 @@ I had no formal tech background, but I wanted to understand how systems worked a
 - CRC32 checksums on every record
 - RocksDB for coordinator metadata
 
-**Security & Multi-Tenancy building blocks** (implemented and tested as modules; enforcement on the HTTP API is on the roadmap):
-- API Key authentication (Argon2)
-- JWT token support
-- Role-Based Access Control (Admin/ReadWrite/ReadOnly)
-- AES-256-GCM encryption
-- Per-tenant quotas (storage, objects, rate limits)
-- Audit logging for admin operations
-
 **Durability:**
 - Write-Ahead Log (WAL), synced with fsync after every write
 - Crash recovery from the segments and the WAL
