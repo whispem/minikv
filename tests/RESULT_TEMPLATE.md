@@ -9,7 +9,7 @@ Complete all sections to ensure traceability and reproducibility.
 - Tester:
 - Scenario ID and Name:
 - Build/Version (`git rev-parse --short HEAD`):
-- Environment (local, Docker, k8s):
+- Environment (local, Docker):
 - Cluster configuration (coordinator, volumes, replicas):
 
 ## Objective
@@ -91,7 +91,7 @@ Complete all sections to ensure traceability and reproducibility.
 
 ### Not Implemented in 2.0.2
 
-Nothing to validate: the Kubernetes operator, geo routing, data tiering, io_uring, and the verify, repair, compact, scale, backup and restore operations.
+Nothing to validate: geo routing, data tiering, io_uring, and the verify, repair, compact, scale, backup and restore operations.
 
 ## Attachments
 

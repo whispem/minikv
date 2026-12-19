@@ -164,7 +164,7 @@ Security and tenancy building blocks:
 
 These modules are implemented and tested on their own. Enforcing them on the HTTP API is planned for v2.1.0. The audit log already records the admin operations, with the actor `unauthenticated`.
 
-Library modules that nothing in minikv uses yet: cross-datacenter replication, change data capture, data tiering, geo routing, plugins, the Kubernetes operator types and io_uring. Where one of them would report work that it does not do, it fails with a "not implemented" error.
+Library modules that nothing in minikv uses yet: cross-datacenter replication, change data capture, data tiering, geo routing, plugins and io_uring. Where one of them would report work that it does not do, it fails with a "not implemented" error.
 
 APIs:
 
@@ -203,11 +203,6 @@ Observability:
 - Prometheus metrics at `/metrics` (text format 0.0.4): live volumes, keys and bytes per volume, Raft role, term and commit index, uptime
 - Grafana dashboard provisioning
 - One alert rule in `opentelemetry/prometheus-alerts.yml`: no healthy volume for 2 minutes
-
-Kubernetes:
-
-- The Helm chart under `k8s/helm/minikv/` does not start a working cluster: its templates pass none of the settings that the images need. See its README.
-- The manifests under `k8s/operator/`, `k8s/rbac/`, `k8s/crds/` and `k8s/examples/` are for a Kubernetes operator that minikv does not have.
 
 Runbooks:
 
@@ -282,7 +277,6 @@ src/
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs
   ops/          # cluster operations, not implemented yet: each one returns an error
-k8s/            # Helm chart and operator manifests, neither of which works yet
 opentelemetry/  # Prometheus, Grafana and Jaeger containers (minikv exports no traces)
 sdk/python/     # notebook-first Python client preview
 docs/           # runbooks and release engineering docs

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **BREAKING:** the Helm chart under `k8s/helm/`; it did not start a working cluster.
+- **BREAKING:** the manifests under `k8s/operator/`, `k8s/rbac/`, `k8s/crds/` and `k8s/examples/`; they were for a Kubernetes operator that did not exist.
 - **BREAKING (library):** the `common::k8s_operator` module, with `MiniKVClusterSpec` and `MiniKVController`; the controller only returned "not implemented".
 
 ---

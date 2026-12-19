@@ -153,7 +153,6 @@ I had no formal tech background, but I wanted to understand how systems worked a
 
 **Infrastructure and Operations:**
 - Docker Compose setup for dev/test
-- A Helm chart with dev/staging/prod profiles, which does not start a working cluster yet
 - GitHub Actions for CI/CD
 - k6 benchmarks for real scenarios
 - Prometheus metrics endpoint (`/metrics`) and an alert rule
