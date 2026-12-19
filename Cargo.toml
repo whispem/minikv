@@ -32,7 +32,6 @@ blake3 = "1.5"
 crc32fast = "1.4"
 # Bloom filters
 bloomfilter = "3.0.1"
-sha2 = "0.10"
 # Error handling
 thiserror = "1.0"
 anyhow = "1.0"
@@ -60,13 +59,6 @@ rustls = "0.23.35"
 rustls-pemfile = "2.2.0"
 # Compression (v0.5.0)
 lz4 = "1.28"
-# Authentication & Security (v0.6.0)
-jsonwebtoken = "9"
-argon2 = "0.5"
-base64 = "0.22"
-# Encryption at rest (v0.6.0)
-aes-gcm = "0.10"
-hkdf = "0.12"
 futures-util = "0.3"
 async-stream = "0.3"
 # v0.8.0 - Plugin system and async traits
