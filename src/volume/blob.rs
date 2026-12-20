@@ -43,13 +43,7 @@ pub struct StoreStats {
     pub total_bytes: u64,
     pub active_segments: usize,
     pub index_size: usize,
-    /// Not measured: always 0.
-    #[deprecated(since = "2.0.1", note = "not measured: always 0")]
-    pub bloom_false_positives: u64,
     pub keys_with_ttl: usize,
-    /// Not measured: always 0.
-    #[deprecated(since = "2.0.1", note = "not measured: always 0")]
-    pub compressed_blobs: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -339,7 +333,6 @@ impl BlobStore {
         self.index.get_if_valid(key).is_some()
     }
 
-    #[allow(deprecated)]
     pub fn stats(&self) -> StoreStats {
         let total_bytes: u64 = self.index.iter().map(|(_, loc)| loc.size).sum();
         let keys_with_ttl = self.index.keys_with_ttl().len();
@@ -348,9 +341,7 @@ impl BlobStore {
             total_bytes,
             active_segments: (self.current_segment + 1) as usize,
             index_size: self.index.len(),
-            bloom_false_positives: 0,
             keys_with_ttl,
-            compressed_blobs: 0,
         }
     }
 

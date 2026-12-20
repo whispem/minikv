@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- **BREAKING (library):** the items deprecated in 2.0.1: `ConsistentHashRing`, `blob_prefix`, `PlacementManager::get_shard`, `rebalance` and `get_shard_volumes`, `Error::ShardNotFound`, `VolumeGrpcService::new`, the `volume::http` module (`get_location`, `Location`), and the `bloom_false_positives` and `compressed_blobs` fields of `StoreStats`; they were never wired in or always returned 0. `shard_key` goes with them, and `PlacementManager::new` takes only the replication factor.
 - **BREAKING:** the `Join`, `Heartbeat`, `Range`, `Batch` and `InstallSnapshot` RPCs of `CoordinatorInternal` and the `Stats` RPC of `VolumeInternal`, with their messages; no minikv node called them, `Join` wrote to the metadata without going through Raft, and `InstallSnapshot` only answered `unimplemented`.
 - **BREAKING:** the vector API: `POST /vector/upsert`, `POST /vector/query`, `GET /admin/vector/stats` and the `vector_index.json` file; the index was a JSON file rewritten on every upsert and was not replicated.
 - **BREAKING:** the watch API: `GET /watch/sse` and `GET /watch/ws`; events came only from the coordinator that served the write, and a subscriber that fell 100 events behind was disconnected.

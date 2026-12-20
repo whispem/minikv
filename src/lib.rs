@@ -32,8 +32,7 @@
 //! Each key is stored on the `replicas` live volumes that rank highest for it:
 //! the weight of a volume is BLAKE3 of the key followed by the volume id (see
 //! [`common::hrw_hash`]). Reads use the replicas recorded in the key metadata.
-//! There are no shards: `num_shards` in the configuration is reserved for the
-//! virtual shards planned for v2.2.0.
+//! There are no shards: `num_shards` in the configuration is ignored.
 //!
 //! ## Usage
 //!

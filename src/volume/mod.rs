@@ -10,7 +10,6 @@
 
 pub mod blob;
 pub mod grpc;
-pub mod http;
 pub mod index;
 pub mod server;
 pub mod wal;
