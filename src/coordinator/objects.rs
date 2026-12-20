@@ -407,19 +407,25 @@ impl ObjectStore {
         Err(ObjectError::Volume(failures.join("; ")))
     }
 
+    /// Deletes `key`, whether or not it exists. The answer does not say
+    /// whether it existed: the metadata of this coordinator may be behind
+    /// the log, and two deletes of the same key may run at once.
     pub async fn delete(&self, key: &str) -> Result<(), ObjectError> {
         validate_key(key).map_err(ObjectError::InvalidKey)?;
         self.ensure_leader().await?;
-        let meta = match self.metadata.get_key(key) {
-            Ok(Some(meta)) => meta,
-            Ok(None) => return Err(ObjectError::NotFound),
-            Err(e) => return Err(ObjectError::Metadata(e.to_string())),
-        };
+        // The blob to remove once the delete commits. If this metadata is
+        // behind, a newer blob stays on its volumes, unused.
+        let meta = self
+            .metadata
+            .get_key(key)
+            .map_err(|e| ObjectError::Metadata(e.to_string()))?;
         let command = Command::DeleteKey(key.to_string())
             .encode()
             .map_err(|e| ObjectError::Metadata(e.to_string()))?;
         self.raft.propose(command).await.map_err(consensus_error)?;
-        self.delete_blob_from(&meta.replicas, blob_key(&meta)).await;
+        if let Some(meta) = meta {
+            self.delete_blob_from(&meta.replicas, blob_key(&meta)).await;
+        }
         Ok(())
     }
 

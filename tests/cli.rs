@@ -68,13 +68,9 @@ async fn put_get_delete_keep_bytes_and_report_errors() {
     );
     assert!(!missing.exists());
 
+    // A delete does not say whether the key existed.
     let delete = cluster.cli(&["delete", "missing", "--coordinator", url]);
-    assert_eq!(delete.status.code(), Some(1), "{}", stderr(&delete));
-    assert!(
-        stderr(&delete).contains("error: DELETE missing failed: 404"),
-        "{}",
-        stderr(&delete)
-    );
+    assert!(delete.status.success(), "{}", stderr(&delete));
 
     let delete = cluster.cli(&["delete", "bin", "--coordinator", url]);
     assert!(delete.status.success(), "{}", stderr(&delete));

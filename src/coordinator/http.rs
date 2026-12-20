@@ -136,11 +136,6 @@ async fn s3_delete_object(
     let full_key = format!("{}/{}", bucket, key);
     match state.objects.delete(&full_key).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(ObjectError::NotFound) => (
-            StatusCode::NOT_FOUND,
-            format!("S3 object {}/{} not found", bucket, key),
-        )
-            .into_response(),
         Err(e) => e.into_response(),
     }
 }
@@ -181,7 +176,7 @@ async fn kv_get(State(state): State<CoordState>, Path(key): Path<String>) -> Res
 
 async fn kv_delete(State(state): State<CoordState>, Path(key): Path<String>) -> Response {
     match state.objects.delete(&key).await {
-        Ok(()) => (StatusCode::OK, format!("DELETE {} succeeded", key)).into_response(),
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => e.into_response(),
     }
 }
