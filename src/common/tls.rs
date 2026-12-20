@@ -39,6 +39,16 @@ impl NodeTls {
         })
     }
 
+    /// Placeholder files, for tests that do not open a connection.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Self {
+            cert: b"-----BEGIN CERTIFICATE-----".to_vec(),
+            key: b"-----BEGIN PRIVATE KEY-----".to_vec(),
+            ca: b"-----BEGIN CERTIFICATE-----".to_vec(),
+        }
+    }
+
     /// gRPC server: presents the node certificate and requires a client
     /// certificate signed by the CA.
     pub fn grpc_server(&self) -> ServerTlsConfig {

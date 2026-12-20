@@ -1,5 +1,6 @@
 //! Prometheus-compatible metrics collection.
 
+use crate::common::sync::lock;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -191,7 +192,7 @@ impl MetricsRegistry {
     }
 
     pub fn endpoint(&self, path: &str) -> Arc<EndpointMetrics> {
-        let mut endpoints = self.endpoints.lock().unwrap();
+        let mut endpoints = lock(&self.endpoints);
         endpoints
             .entry(path.to_string())
             .or_insert_with(|| Arc::new(EndpointMetrics::new()))
@@ -224,71 +225,66 @@ impl MetricsRegistry {
 
         out.push_str("# HELP minikv_requests_total Total number of requests\n");
         out.push_str("# TYPE minikv_requests_total counter\n");
-        writeln!(out, "minikv_requests_total {}", self.total_requests.get()).unwrap();
+        let _ = writeln!(out, "minikv_requests_total {}", self.total_requests.get());
 
         out.push_str("# HELP minikv_errors_total Total number of errors\n");
         out.push_str("# TYPE minikv_errors_total counter\n");
-        writeln!(out, "minikv_errors_total {}", self.total_errors.get()).unwrap();
+        let _ = writeln!(out, "minikv_errors_total {}", self.total_errors.get());
 
         out.push_str("# HELP minikv_bytes_read_total Total bytes read\n");
         out.push_str("# TYPE minikv_bytes_read_total counter\n");
-        writeln!(
+        let _ = writeln!(
             out,
             "minikv_bytes_read_total {}",
             self.total_bytes_read.get()
-        )
-        .unwrap();
+        );
 
         out.push_str("# HELP minikv_bytes_written_total Total bytes written\n");
         out.push_str("# TYPE minikv_bytes_written_total counter\n");
-        writeln!(
+        let _ = writeln!(
             out,
             "minikv_bytes_written_total {}",
             self.total_bytes_written.get()
-        )
-        .unwrap();
+        );
 
         out.push_str("# HELP minikv_active_connections Current active connections\n");
         out.push_str("# TYPE minikv_active_connections gauge\n");
-        writeln!(
+        let _ = writeln!(
             out,
             "minikv_active_connections {}",
             self.active_connections.get()
-        )
-        .unwrap();
+        );
 
         out.push_str("# HELP minikv_keys_with_ttl Number of keys with TTL\n");
         out.push_str("# TYPE minikv_keys_with_ttl gauge\n");
-        writeln!(out, "minikv_keys_with_ttl {}", self.keys_with_ttl.get()).unwrap();
+        let _ = writeln!(out, "minikv_keys_with_ttl {}", self.keys_with_ttl.get());
 
         out.push_str("# HELP minikv_uptime_seconds Server uptime in seconds\n");
         out.push_str("# TYPE minikv_uptime_seconds gauge\n");
-        writeln!(out, "minikv_uptime_seconds {}", self.uptime_seconds()).unwrap();
+        let _ = writeln!(out, "minikv_uptime_seconds {}", self.uptime_seconds());
 
-        let endpoints = self.endpoints.lock().unwrap();
+        let endpoints = lock(&self.endpoints);
 
         out.push_str("# HELP minikv_endpoint_requests_total Requests per endpoint\n");
         out.push_str("# TYPE minikv_endpoint_requests_total counter\n");
         for (path, metrics) in endpoints.iter() {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "minikv_endpoint_requests_total{{path=\"{}\"}} {}",
                 path,
                 metrics.requests_total.get()
-            )
-            .unwrap();
+            );
         }
 
         out.push_str("# HELP minikv_endpoint_errors_total Errors per endpoint\n");
         out.push_str("# TYPE minikv_endpoint_errors_total counter\n");
         for (path, metrics) in endpoints.iter() {
-            writeln!(
+            let _ = writeln!(
                 out,
                 "minikv_endpoint_errors_total{{path=\"{}\"}} {}",
                 path,
                 metrics.requests_error.get()
-            )
-            .unwrap();
+            );
         }
 
         out.push_str("# HELP minikv_request_duration_ms Request duration in milliseconds\n");
@@ -296,35 +292,31 @@ impl MetricsRegistry {
         for (path, metrics) in endpoints.iter() {
             for (le, count) in metrics.latency.get_buckets() {
                 if le.is_infinite() {
-                    writeln!(
+                    let _ = writeln!(
                         out,
                         "minikv_request_duration_ms_bucket{{path=\"{}\",le=\"+Inf\"}} {}",
                         path, count
-                    )
-                    .unwrap();
+                    );
                 } else {
-                    writeln!(
+                    let _ = writeln!(
                         out,
                         "minikv_request_duration_ms_bucket{{path=\"{}\",le=\"{}\"}} {}",
                         path, le, count
-                    )
-                    .unwrap();
+                    );
                 }
             }
-            writeln!(
+            let _ = writeln!(
                 out,
                 "minikv_request_duration_ms_sum{{path=\"{}\"}} {}",
                 path,
                 metrics.latency.sum()
-            )
-            .unwrap();
-            writeln!(
+            );
+            let _ = writeln!(
                 out,
                 "minikv_request_duration_ms_count{{path=\"{}\"}} {}",
                 path,
                 metrics.latency.count()
-            )
-            .unwrap();
+            );
         }
 
         out

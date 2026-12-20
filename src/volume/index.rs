@@ -94,10 +94,7 @@ impl Index {
         if let Some(loc) = self.map.get(key)
             && let Some(expires_at) = loc.expires_at
         {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as u64;
+            let now = crate::common::utils::timestamp_now_millis();
             return now > expires_at;
         }
         false
@@ -111,10 +108,7 @@ impl Index {
     }
 
     pub fn cleanup_expired(&mut self) -> usize {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64;
+        let now = crate::common::utils::timestamp_now_millis();
 
         let expired_keys: Vec<String> = self
             .map
@@ -319,11 +313,7 @@ mod tests {
     fn test_ttl_expiration() {
         let mut index = Index::new();
 
-        let past_time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64
-            - 1000; // 1 second in the past
+        let past_time = crate::common::utils::timestamp_now_millis() - 1000; // 1 second in the past
 
         index.insert(
             "expired_key".to_string(),
@@ -336,11 +326,7 @@ mod tests {
             },
         );
 
-        let future_time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as u64
-            + 60000; // 60 seconds in the future
+        let future_time = crate::common::utils::timestamp_now_millis() + 60000; // 60 seconds in the future
 
         index.insert(
             "valid_key".to_string(),

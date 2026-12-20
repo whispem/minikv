@@ -73,9 +73,8 @@ impl CoordinatorConfig {
     /// `token`.
     pub fn new(tls: NodeTls, token: Token) -> Self {
         Self {
-            // The constants are valid socket addresses.
-            bind_addr: DEFAULT_COORDINATOR_HTTP_ADDR.parse().unwrap(),
-            grpc_addr: DEFAULT_COORDINATOR_GRPC_ADDR.parse().unwrap(),
+            bind_addr: SocketAddr::from(([0, 0, 0, 0], 8000)),
+            grpc_addr: SocketAddr::from(([0, 0, 0, 0], 8001)),
             db_path: PathBuf::from(DEFAULT_COORDINATOR_DB_PATH),
             peers: vec![],
             replicas: DEFAULT_REPLICAS,
@@ -88,24 +87,25 @@ impl CoordinatorConfig {
     }
 }
 
-/// When a volume syncs its WAL to disk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WalSyncPolicy {
-    /// Flushes and fsyncs the WAL after every write.
-    #[default]
-    Always,
-    /// Flushes the WAL to the operating system after every write, without
-    /// fsync: a machine crash can lose the last writes. Despite the name,
-    /// nothing runs periodically.
-    Interval,
-    /// Leaves each write in the WAL's memory buffer until the buffer fills or
-    /// the WAL is flushed: a crash of the process can lose the last writes.
-    Never,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_addresses_match_the_documented_ones() {
+        let config = CoordinatorConfig::new(
+            NodeTls::for_tests(),
+            Token::new("0123456789abcdef").unwrap(),
+        );
+        assert_eq!(
+            config.bind_addr,
+            DEFAULT_COORDINATOR_HTTP_ADDR.parse().unwrap()
+        );
+        assert_eq!(
+            config.grpc_addr,
+            DEFAULT_COORDINATOR_GRPC_ADDR.parse().unwrap()
+        );
+    }
 
     #[test]
     fn the_default_coordinator_url_reaches_the_default_coordinator_address() {

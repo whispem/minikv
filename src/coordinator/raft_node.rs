@@ -1,5 +1,6 @@
 use crate::common::Result;
 use crate::common::raft::{AppendRequest, AppendResponse, LogEntry, VoteRequest, VoteResponse};
+use crate::common::sync::lock;
 use crate::coordinator::raft_rpc_client::{self, PeerClient};
 use crate::coordinator::raft_storage::{HardState, RaftStorage};
 use futures_util::future::join_all;
@@ -33,7 +34,7 @@ impl std::fmt::Display for RaftRole {
     }
 }
 
-pub type ApplyFn = Arc<dyn Fn(&[u8]) + Send + Sync>;
+pub type ApplyFn = Arc<dyn Fn(&[u8]) -> Result<()> + Send + Sync>;
 
 enum Replication {
     Idle,
@@ -69,6 +70,8 @@ pub struct RaftNode {
     replicate_signal: Notify,
     ack_signal: Notify,
     leader_hint: Mutex<Option<String>>,
+    /// Set once the node stops, with the reason: see [`RaftNode::halted`].
+    halted: watch::Sender<Option<String>>,
     election_ms: u64,
     heartbeat: Duration,
 }
@@ -147,6 +150,7 @@ impl RaftNode {
     ) -> Self {
         let election_ms = election_ms.max(10);
         let (applied, _) = watch::channel(0);
+        let (halted, _) = watch::channel(None);
         Self {
             node_id,
             peers: Mutex::new(peers),
@@ -172,6 +176,7 @@ impl RaftNode {
             replicate_signal: Notify::new(),
             ack_signal: Notify::new(),
             leader_hint: Mutex::new(None),
+            halted,
             election_ms,
             heartbeat: Duration::from_millis(heartbeat_ms.max(1)),
         }
@@ -182,57 +187,93 @@ impl RaftNode {
     }
 
     pub fn get_peers(&self) -> Vec<String> {
-        self.peers.lock().unwrap().clone()
+        lock(&self.peers).clone()
     }
 
     pub fn is_leader(&self) -> bool {
-        self.state.lock().unwrap().role == RaftRole::Leader
+        lock(&self.state).role == RaftRole::Leader
     }
 
     pub fn get_role(&self) -> RaftRole {
-        self.state.lock().unwrap().role
+        lock(&self.state).role
     }
 
     pub fn get_term(&self) -> u64 {
-        self.state.lock().unwrap().term
+        lock(&self.state).term
     }
 
     pub fn get_leader(&self) -> Option<String> {
-        self.state.lock().unwrap().leader_id.clone()
+        lock(&self.state).leader_id.clone()
     }
 
     pub fn commit_index(&self) -> u64 {
-        self.state.lock().unwrap().commit_index
+        lock(&self.state).commit_index
     }
 
     pub fn last_applied(&self) -> u64 {
-        self.state.lock().unwrap().last_applied
+        lock(&self.state).last_applied
     }
 
     pub fn log_len(&self) -> u64 {
-        self.log.lock().unwrap().len() as u64
+        lock(&self.log).len() as u64
     }
 
     pub fn get_log(&self) -> MutexGuard<'_, Vec<LogEntry>> {
-        self.log.lock().unwrap()
+        lock(&self.log)
+    }
+
+    /// Stops the node: it votes, appends, proposes and applies no more, and
+    /// [`RaftNode::halted`] returns. A node that could not write its log or
+    /// state to disk, or apply a committed entry, cannot go on safely: it
+    /// stops, and its process restarts from what is on disk.
+    fn halt(&self, reason: String) {
+        tracing::error!("Raft node {} stops: {}", self.node_id, reason);
+        self.halted.send_if_modified(|halted| {
+            if halted.is_none() {
+                *halted = Some(reason);
+                true
+            } else {
+                false
+            }
+        });
+        let mut st = lock(&self.state);
+        st.role = RaftRole::Follower;
+        st.leader_id = None;
+    }
+
+    fn is_halted(&self) -> bool {
+        self.halted.borrow().is_some()
+    }
+
+    /// Waits until the node stops, and returns why.
+    pub async fn halted(&self) -> String {
+        let mut halted = self.halted.subscribe();
+        loop {
+            if let Some(reason) = halted.borrow_and_update().clone() {
+                return reason;
+            }
+            if halted.changed().await.is_err() {
+                return "the Raft node was dropped".to_string();
+            }
+        }
     }
 
     pub fn set_apply_fn<F>(&self, apply: F)
     where
-        F: Fn(&[u8]) + Send + Sync + 'static,
+        F: Fn(&[u8]) -> Result<()> + Send + Sync + 'static,
     {
-        *self.apply_fn.lock().unwrap() = Some(Arc::new(apply));
+        *lock(&self.apply_fn) = Some(Arc::new(apply));
     }
 
     pub fn become_leader(&self) {
         let peers = self.get_peers();
-        let mut st = self.state.lock().unwrap();
-        let log_len = self.log.lock().unwrap().len() as u64;
+        let mut st = lock(&self.state);
+        let log_len = lock(&self.log).len() as u64;
         self.init_leader(&mut st, &peers, log_len);
     }
 
     pub fn step_down(&self, new_term: u64, leader_id: Option<String>) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = lock(&self.state);
         if Self::become_follower(&mut st, new_term, leader_id)
             && let Err(e) = self.persist_state(&st)
         {
@@ -242,7 +283,13 @@ impl RaftNode {
     }
 
     pub fn handle_request_vote(&self, req: VoteRequest) -> VoteResponse {
-        let mut st = self.state.lock().unwrap();
+        let mut st = lock(&self.state);
+        if self.is_halted() {
+            return VoteResponse {
+                term: st.term,
+                vote_granted: false,
+            };
+        }
         let mut dirty = false;
         if req.term > st.term {
             Self::become_follower(&mut st, req.term, None);
@@ -250,7 +297,7 @@ impl RaftNode {
         }
         let mut granted = false;
         if req.term == st.term {
-            let (last_index, last_term) = last_log_info(&self.log.lock().unwrap());
+            let (last_index, last_term) = last_log_info(&lock(&self.log));
             let up_to_date = req.last_log_term > last_term
                 || (req.last_log_term == last_term && req.last_log_index >= last_index);
             let available = match &st.voted_for {
@@ -283,13 +330,13 @@ impl RaftNode {
     }
 
     fn append_locked(&self, req: AppendRequest) -> (AppendResponse, bool) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = lock(&self.state);
         let reject = |term: u64, conflict_index: u64| AppendResponse {
             term,
             success: false,
             conflict_index,
         };
-        if req.term < st.term {
+        if req.term < st.term || self.is_halted() {
             return (reject(st.term, 0), false);
         }
         if (req.term > st.term || st.role != RaftRole::Follower)
@@ -302,7 +349,7 @@ impl RaftNode {
         st.leader_id = Some(req.leader_id.clone());
         st.last_contact = Instant::now();
 
-        let mut log = self.log.lock().unwrap();
+        let mut log = lock(&self.log);
         let last_index = log.len() as u64;
         if req.prev_log_index > last_index {
             return (reject(st.term, last_index + 1), false);
@@ -361,7 +408,10 @@ impl RaftNode {
 
     pub async fn propose(&self, data: Vec<u8>) -> Result<u64> {
         let (index, term) = {
-            let st = self.state.lock().unwrap();
+            let st = lock(&self.state);
+            if self.is_halted() {
+                return Err(crate::Error::Raft("this coordinator stopped".to_string()));
+            }
             if st.role != RaftRole::Leader {
                 return Err(crate::Error::NotLeader(
                     st.leader_id
@@ -369,7 +419,7 @@ impl RaftNode {
                         .unwrap_or_else(|| "unknown".to_string()),
                 ));
             }
-            let mut log = self.log.lock().unwrap();
+            let mut log = lock(&self.log);
             let entry = LogEntry {
                 term: st.term,
                 index: log.len() as u64 + 1,
@@ -393,7 +443,7 @@ impl RaftNode {
     async fn wait_applied(&self, index: u64, term: u64) -> Result<u64> {
         self.wait_applied_index(index, Instant::now() + PROPOSE_TIMEOUT)
             .await?;
-        let log = self.log.lock().unwrap();
+        let log = lock(&self.log);
         match log.get((index - 1) as usize) {
             Some(entry) if entry.term == term => Ok(index),
             _ => Err(crate::Error::Raft(
@@ -414,9 +464,12 @@ impl RaftNode {
                 }
             }
         };
-        match tokio::time::timeout_at(deadline.into(), reached).await {
-            Ok(true) => Ok(()),
-            _ => Err(crate::Error::ConsensusTimeout),
+        tokio::select! {
+            reached = tokio::time::timeout_at(deadline.into(), reached) => match reached {
+                Ok(true) => Ok(()),
+                _ => Err(crate::Error::ConsensusTimeout),
+            },
+            reason = self.halted() => Err(crate::Error::Raft(reason)),
         }
     }
 
@@ -428,7 +481,7 @@ impl RaftNode {
         loop {
             let acked = self.ack_signal.notified();
             let confirmed = {
-                let st = self.state.lock().unwrap();
+                let st = lock(&self.state);
                 if st.role != RaftRole::Leader {
                     return Err(crate::Error::NotLeader(
                         st.leader_id
@@ -436,7 +489,7 @@ impl RaftNode {
                             .unwrap_or_else(|| "unknown".to_string()),
                     ));
                 }
-                let log = self.log.lock().unwrap();
+                let log = lock(&self.log);
                 let committed_in_term = st.commit_index > 0
                     && log.get((st.commit_index - 1) as usize).map(|e| e.term) == Some(st.term);
                 let acks = 1 + peers
@@ -474,7 +527,7 @@ impl RaftNode {
     }
 
     async fn remote_read_index(&self) -> Result<u64> {
-        let hint = self.leader_hint.lock().unwrap().clone();
+        let hint = lock(&self.leader_hint).clone();
         if let Some(peer) = hint
             && let Some(index) = self.ask_read_index(&peer).await
         {
@@ -489,7 +542,7 @@ impl RaftNode {
         .await;
         match answers.into_iter().flatten().next() {
             Some((peer, index)) => {
-                *self.leader_hint.lock().unwrap() = Some(peer);
+                *lock(&self.leader_hint) = Some(peer);
                 Ok(index)
             }
             None => Err(crate::Error::NotLeader(
@@ -527,59 +580,87 @@ impl RaftNode {
         st.last_ack = peers.iter().map(|p| (p.clone(), now)).collect();
     }
 
+    // A failed write, and above all a failed fsync, leaves the file in a
+    // state that the node cannot know: it stops rather than retry. The caller
+    // still answers the request in progress with a refusal.
     fn persist_state(&self, st: &Volatile) -> Result<()> {
-        match self.storage.lock().unwrap().as_ref() {
+        let result = match lock(&self.storage).as_ref() {
             Some(storage) => storage.save_state(&HardState {
                 term: st.term,
                 voted_for: st.voted_for.clone(),
             }),
             None => Ok(()),
-        }
+        };
+        result.inspect_err(|e| self.halt_async(format!("cannot write the Raft state: {}", e)))
     }
 
     fn persist_append(&self, entries: &[LogEntry]) -> Result<()> {
-        match self.storage.lock().unwrap().as_mut() {
+        let result = match lock(&self.storage).as_mut() {
             Some(storage) => storage.append(entries),
             None => Ok(()),
-        }
+        };
+        result.inspect_err(|e| self.halt_async(format!("cannot append to the Raft log: {}", e)))
     }
 
     fn persist_truncate(&self, index: u64) -> Result<()> {
-        match self.storage.lock().unwrap().as_mut() {
+        let result = match lock(&self.storage).as_mut() {
             Some(storage) => storage.truncate_from(index),
             None => Ok(()),
-        }
+        };
+        result.inspect_err(|e| self.halt_async(format!("cannot truncate the Raft log: {}", e)))
+    }
+
+    /// [`RaftNode::halt`] for callers that hold the state lock: it marks the
+    /// node halted now, and a follower state is set by the next holder.
+    fn halt_async(&self, reason: String) {
+        tracing::error!("Raft node {} stops: {}", self.node_id, reason);
+        self.halted.send_if_modified(|halted| {
+            if halted.is_none() {
+                *halted = Some(reason);
+                true
+            } else {
+                false
+            }
+        });
     }
 
     fn apply_committed(&self) {
-        let _serial = self.apply_lock.lock().unwrap();
+        let _serial = lock(&self.apply_lock);
         loop {
             let (from, to) = {
-                let st = self.state.lock().unwrap();
+                let st = lock(&self.state);
                 (st.last_applied, st.commit_index)
             };
             if from >= to {
                 return;
             }
             let batch: Vec<LogEntry> = {
-                let log = self.log.lock().unwrap();
+                let log = lock(&self.log);
                 let end = (to as usize).min(log.len());
                 if from as usize >= end {
                     return;
                 }
                 log[from as usize..end].to_vec()
             };
-            let apply = self.apply_fn.lock().unwrap().clone();
+            let apply = lock(&self.apply_fn).clone();
             let mut last = from;
             for entry in &batch {
+                if self.is_halted() {
+                    break;
+                }
                 if let Some(apply) = &apply
                     && !entry.data.is_empty()
+                    && let Err(e) = apply(&entry.data)
                 {
-                    apply(&entry.data);
+                    self.halt(format!("cannot apply Raft entry {}: {}", entry.index, e));
+                    break;
                 }
                 last = entry.index;
             }
-            self.state.lock().unwrap().last_applied = last;
+            if last == from {
+                return;
+            }
+            lock(&self.state).last_applied = last;
             self.applied.send_replace(last);
         }
     }
@@ -587,11 +668,11 @@ impl RaftNode {
     fn advance_commit(&self) {
         let peers = self.get_peers();
         let advanced = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = lock(&self.state);
             if st.role != RaftRole::Leader {
                 return;
             }
-            let log = self.log.lock().unwrap();
+            let log = lock(&self.log);
             let needed = majority(peers.len() + 1);
             let before = st.commit_index;
             let mut candidate = log.len() as u64;
@@ -618,7 +699,7 @@ impl RaftNode {
     }
 
     fn client_for(&self, peer: &str) -> Option<PeerClient> {
-        let mut clients = self.clients.lock().unwrap();
+        let mut clients = lock(&self.clients);
         if let Some(client) = clients.get(peer) {
             return Some(client.clone());
         }
@@ -635,9 +716,12 @@ impl RaftNode {
     }
 
     async fn run_election(&self) {
+        if self.is_halted() {
+            return;
+        }
         let peers = self.get_peers();
         let request = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = lock(&self.state);
             st.term += 1;
             st.role = RaftRole::Candidate;
             st.voted_for = Some(self.node_id.clone());
@@ -649,7 +733,7 @@ impl RaftNode {
                 st.role = RaftRole::Follower;
                 return;
             }
-            let (last_log_index, last_log_term) = last_log_info(&self.log.lock().unwrap());
+            let (last_log_index, last_log_term) = last_log_info(&lock(&self.log));
             VoteRequest {
                 term: st.term,
                 candidate_id: self.node_id.clone(),
@@ -684,7 +768,7 @@ impl RaftNode {
             }
         }
 
-        let mut st = self.state.lock().unwrap();
+        let mut st = lock(&self.state);
         if highest_term > st.term {
             Self::become_follower(&mut st, highest_term, None);
             if let Err(e) = self.persist_state(&st) {
@@ -705,7 +789,7 @@ impl RaftNode {
             return;
         }
 
-        let mut log = self.log.lock().unwrap();
+        let mut log = lock(&self.log);
         self.init_leader(&mut st, &peers, log.len() as u64);
         let noop = LogEntry {
             term: st.term,
@@ -735,11 +819,11 @@ impl RaftNode {
 
     async fn replicate_to(&self, peer: &str, client: &mut PeerClient) -> Replication {
         let request = {
-            let st = self.state.lock().unwrap();
+            let st = lock(&self.state);
             if st.role != RaftRole::Leader {
                 return Replication::Idle;
             }
-            let log = self.log.lock().unwrap();
+            let log = lock(&self.log);
             let log_len = log.len() as u64;
             let next = st
                 .next_index
@@ -774,7 +858,7 @@ impl RaftNode {
         };
 
         let outcome = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = lock(&self.state);
             if response.term > st.term {
                 tracing::info!(
                     "{} steps down: {} is at term {}",
@@ -797,7 +881,7 @@ impl RaftNode {
                     *matched = (*matched).max(sent_up_to);
                     let next = st.next_index.entry(peer.to_string()).or_insert(1);
                     *next = (*next).max(sent_up_to + 1);
-                    if sent_up_to < self.log.lock().unwrap().len() as u64 {
+                    if sent_up_to < lock(&self.log).len() as u64 {
                         Replication::More
                     } else {
                         Replication::UpToDate
@@ -832,6 +916,9 @@ impl RaftNode {
             }
         };
         loop {
+            if self.is_halted() {
+                return;
+            }
             let notified = self.replicate_signal.notified();
             if let Replication::More = self.replicate_to(&peer, &mut client).await {
                 continue;
@@ -851,9 +938,12 @@ impl RaftNode {
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
+            if self.is_halted() {
+                return;
+            }
             let peers = self.get_peers();
             let start_election = {
-                let mut st = self.state.lock().unwrap();
+                let mut st = lock(&self.state);
                 if st.role == RaftRole::Leader {
                     let window = Duration::from_millis(self.election_ms * 2);
                     let reachable = 1 + peers
@@ -961,7 +1051,10 @@ mod tests {
         let node = RaftNode::new("n1".to_string());
         let applied = Arc::new(Mutex::new(Vec::new()));
         let sink = applied.clone();
-        node.set_apply_fn(move |data| sink.lock().unwrap().push(data.to_vec()));
+        node.set_apply_fn(move |data| {
+            sink.lock().unwrap().push(data.to_vec());
+            Ok(())
+        });
 
         node.handle_append_entries(append(
             1,
@@ -997,7 +1090,10 @@ mod tests {
         let node = Arc::new(RaftNode::new("solo".to_string()));
         let applied = Arc::new(Mutex::new(Vec::new()));
         let sink = applied.clone();
-        node.set_apply_fn(move |data| sink.lock().unwrap().push(data.to_vec()));
+        node.set_apply_fn(move |data| {
+            sink.lock().unwrap().push(data.to_vec());
+            Ok(())
+        });
         node.run_election().await;
         assert!(node.is_leader());
         assert_eq!(node.get_term(), 1);
@@ -1026,5 +1122,31 @@ mod tests {
             Err(crate::Error::NotLeader(leader)) => assert_eq!(leader, "n2"),
             other => panic!("unexpected result: {:?}", other.map(|_| ())),
         }
+    }
+
+    #[tokio::test]
+    async fn an_entry_that_cannot_be_applied_stops_the_node() {
+        let node = Arc::new(RaftNode::new("n1".to_string()));
+        node.set_apply_fn(|data| {
+            if data == b"bad" {
+                Err(crate::Error::Internal("cannot apply".to_string()))
+            } else {
+                Ok(())
+            }
+        });
+        node.become_leader();
+        node.propose(b"good".to_vec()).await.unwrap();
+        assert!(node.propose(b"bad".to_vec()).await.is_err());
+        assert!(node.halted().await.contains("cannot apply Raft entry 2"));
+        assert!(!node.is_leader());
+        assert_eq!(node.last_applied(), 1);
+        assert!(node.propose(b"good".to_vec()).await.is_err());
+        let vote = node.handle_request_vote(VoteRequest {
+            term: 9,
+            candidate_id: "n2".to_string(),
+            last_log_index: 10,
+            last_log_term: 9,
+        });
+        assert!(!vote.vote_granted);
     }
 }

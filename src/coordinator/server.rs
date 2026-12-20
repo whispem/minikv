@@ -92,6 +92,9 @@ impl Coordinator {
                     tracing::error!("gRPC server error: {}", e);
                 }
             }
+            reason = raft.halted() => {
+                return Err(crate::Error::Raft(reason));
+            }
         }
 
         Ok(())

@@ -1,3 +1,4 @@
+use crate::common::sync::lock;
 use crate::common::{NodeState, blake3_hash};
 use crate::coordinator::metadata::{KeyMetadata, KeyState, MetadataStore, VolumeMetadata};
 use crate::coordinator::placement::PlacementManager;
@@ -174,7 +175,6 @@ impl ObjectStore {
             address: heartbeat.http_address,
             grpc_address: heartbeat.grpc_address,
             state: NodeState::Alive,
-            shards: previous.map(|v| v.shards).unwrap_or_default(),
             total_keys: heartbeat.total_keys,
             total_bytes: heartbeat.total_bytes,
             free_bytes: heartbeat.free_bytes,
@@ -193,7 +193,7 @@ impl ObjectStore {
     }
 
     fn client(&self, addr: &str) -> Result<VolumeClient, ClientError> {
-        let mut clients = self.clients.lock().unwrap();
+        let mut clients = lock(&self.clients);
         if let Some(client) = clients.get(addr) {
             return Ok(client.clone());
         }
@@ -239,7 +239,7 @@ impl ObjectStore {
             return Err(ObjectError::NoVolumes);
         }
         let (targets, wanted): (Vec<VolumeMetadata>, usize) = {
-            let placement = self.placement.lock().unwrap();
+            let placement = lock(&self.placement);
             let targets = placement
                 .select_available(key, &live)
                 .into_iter()

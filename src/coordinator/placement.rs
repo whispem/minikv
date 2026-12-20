@@ -85,7 +85,6 @@ mod tests {
             address: format!("http://localhost:{}", id),
             grpc_address: format!("http://localhost:{}", id),
             state,
-            shards: vec![],
             total_keys: 0,
             total_bytes: 0,
             free_bytes: 0,

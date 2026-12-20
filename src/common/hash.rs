@@ -55,7 +55,10 @@ pub fn hrw_hash(key: &str, nodes: &[String]) -> Vec<String> {
         .map(|node| {
             let combined = format!("{}{}", key, node);
             let hash = blake3::hash(combined.as_bytes());
-            let weight = u64::from_le_bytes(hash.as_bytes()[0..8].try_into().unwrap());
+            let bytes = hash.as_bytes();
+            let weight = u64::from_le_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]);
             (node.clone(), weight)
         })
         .collect();

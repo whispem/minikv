@@ -2,9 +2,10 @@
 //!
 //! The store holds the key metadata (replicas, size, BLAKE3 hash, timestamps)
 //! and the volume registry (addresses, state and the counters of the last
-//! heartbeat). Its `config` column family is not used yet. Values are encoded
-//! with bincode, which is positional: a field cannot be removed without making
-//! the existing data unreadable.
+//! heartbeat). Values are encoded with postcard, which is positional: a field
+//! cannot be removed without making the existing data unreadable. The
+//! `config` column family records the format version: a store written by
+//! minikv 2.x, with bincode, does not open.
 
 use crate::common::{NodeState, Result};
 use rocksdb::{DB, Options};
@@ -14,6 +15,8 @@ use std::path::Path;
 const CF_KEYS: &str = "keys";
 const CF_VOLUMES: &str = "volumes";
 const CF_CONFIG: &str = "config";
+const FORMAT_KEY: &str = "format";
+const FORMAT_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KeyMetadata {
@@ -42,10 +45,6 @@ pub struct VolumeMetadata {
     pub address: String,
     pub grpc_address: String,
     pub state: NodeState,
-    /// Reserved: no minikv component assigns or reports shards, so the list
-    /// stays empty. Kept because the registry is stored with bincode, which
-    /// is positional.
-    pub shards: Vec<u64>,
     pub total_keys: u64,
     pub total_bytes: u64,
     pub free_bytes: u64,
@@ -59,48 +58,80 @@ pub struct MetadataStore {
 impl MetadataStore {
     #[allow(clippy::result_large_err)]
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        let existed = path.join("CURRENT").exists();
         let mut opts = Options::default();
         opts.create_if_missing(true);
         opts.create_missing_column_families(true);
 
         let db = DB::open_cf(&opts, path, vec![CF_KEYS, CF_VOLUMES, CF_CONFIG])?;
+        let store = Self { db };
+        match store.get_config(FORMAT_KEY)? {
+            Some(version) if version == FORMAT_VERSION.to_le_bytes() => {}
+            Some(version) => {
+                return Err(crate::Error::MetadataCorrupted(format!(
+                    "{} has format version {:?}; this minikv reads version {}",
+                    path.display(),
+                    version,
+                    FORMAT_VERSION
+                )));
+            }
+            None if existed && !store.is_empty()? => {
+                return Err(crate::Error::MetadataCorrupted(format!(
+                    "{} was written by minikv 2.x, with bincode, which 3.0.0 does not \
+                     read; start this coordinator with an empty directory, or read it \
+                     with minikv 2.0.2",
+                    path.display()
+                )));
+            }
+            None => store.put_config(FORMAT_KEY, &FORMAT_VERSION.to_le_bytes())?,
+        }
+        Ok(store)
+    }
 
-        Ok(Self { db })
+    fn cf(&self, name: &str) -> Result<&rocksdb::ColumnFamily> {
+        self.db
+            .cf_handle(name)
+            .ok_or_else(|| crate::Error::MetadataCorrupted(format!("no column family {}", name)))
+    }
+
+    fn is_empty(&self) -> Result<bool> {
+        for name in [CF_KEYS, CF_VOLUMES] {
+            let mut iter = self
+                .db
+                .iterator_cf(self.cf(name)?, rocksdb::IteratorMode::Start);
+            if iter.next().is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     #[allow(clippy::result_large_err)]
     pub fn put_key(&self, meta: &KeyMetadata) -> Result<()> {
-        let cf = self.db.cf_handle(CF_KEYS).unwrap();
-        let value = bincode::serialize(meta)
-            .map_err(|e| crate::Error::Internal(format!("Serialize error: {}", e)))?;
-        self.db.put_cf(cf, meta.key.as_bytes(), value)?;
+        self.db
+            .put_cf(self.cf(CF_KEYS)?, meta.key.as_bytes(), encode(meta)?)?;
         Ok(())
     }
 
     #[allow(clippy::result_large_err)]
     pub fn get_key(&self, key: &str) -> Result<Option<KeyMetadata>> {
-        let cf = self.db.cf_handle(CF_KEYS).unwrap();
-        match self.db.get_cf(cf, key.as_bytes())? {
-            Some(bytes) => {
-                let meta: KeyMetadata = bincode::deserialize(&bytes)
-                    .map_err(|e| crate::Error::MetadataCorrupted(e.to_string()))?;
-                Ok(Some(meta))
-            }
+        match self.db.get_cf(self.cf(CF_KEYS)?, key.as_bytes())? {
+            Some(bytes) => Ok(Some(decode(&bytes)?)),
             None => Ok(None),
         }
     }
 
     #[allow(clippy::result_large_err)]
     pub fn delete_key(&self, key: &str) -> Result<()> {
-        let cf = self.db.cf_handle(CF_KEYS).unwrap();
-        self.db.delete_cf(cf, key.as_bytes())?;
+        self.db.delete_cf(self.cf(CF_KEYS)?, key.as_bytes())?;
         Ok(())
     }
 
     pub fn list_keys(&self) -> Result<Vec<String>> {
-        let cf = self.db.cf_handle(CF_KEYS).unwrap();
-        let iter = self.db.iterator_cf(cf, rocksdb::IteratorMode::Start);
-
+        let iter = self
+            .db
+            .iterator_cf(self.cf(CF_KEYS)?, rocksdb::IteratorMode::Start);
         let mut keys = Vec::new();
         for item in iter {
             let (key_bytes, _) = item?;
@@ -108,42 +139,34 @@ impl MetadataStore {
                 .map_err(|_| crate::Error::MetadataCorrupted("Invalid UTF-8".into()))?;
             keys.push(key);
         }
-
         Ok(keys)
     }
 
     pub fn put_volume(&self, meta: &VolumeMetadata) -> Result<()> {
-        let cf = self.db.cf_handle(CF_VOLUMES).unwrap();
-        let value = bincode::serialize(meta)
-            .map_err(|e| crate::Error::Internal(format!("Serialize error: {}", e)))?;
-        self.db.put_cf(cf, meta.volume_id.as_bytes(), value)?;
+        self.db.put_cf(
+            self.cf(CF_VOLUMES)?,
+            meta.volume_id.as_bytes(),
+            encode(meta)?,
+        )?;
         Ok(())
     }
 
     pub fn get_volume(&self, volume_id: &str) -> Result<Option<VolumeMetadata>> {
-        let cf = self.db.cf_handle(CF_VOLUMES).unwrap();
-        match self.db.get_cf(cf, volume_id.as_bytes())? {
-            Some(bytes) => {
-                let meta: VolumeMetadata = bincode::deserialize(&bytes)
-                    .map_err(|e| crate::Error::MetadataCorrupted(e.to_string()))?;
-                Ok(Some(meta))
-            }
+        match self.db.get_cf(self.cf(CF_VOLUMES)?, volume_id.as_bytes())? {
+            Some(bytes) => Ok(Some(decode(&bytes)?)),
             None => Ok(None),
         }
     }
 
     pub fn list_volumes(&self) -> Result<Vec<VolumeMetadata>> {
-        let cf = self.db.cf_handle(CF_VOLUMES).unwrap();
-        let iter = self.db.iterator_cf(cf, rocksdb::IteratorMode::Start);
-
+        let iter = self
+            .db
+            .iterator_cf(self.cf(CF_VOLUMES)?, rocksdb::IteratorMode::Start);
         let mut volumes = Vec::new();
         for item in iter {
             let (_, value_bytes) = item?;
-            let meta: VolumeMetadata = bincode::deserialize(&value_bytes)
-                .map_err(|e| crate::Error::MetadataCorrupted(e.to_string()))?;
-            volumes.push(meta);
+            volumes.push(decode(&value_bytes)?);
         }
-
         Ok(volumes)
     }
 
@@ -156,20 +179,27 @@ impl MetadataStore {
     }
 
     pub fn put_config(&self, key: &str, value: &[u8]) -> Result<()> {
-        let cf = self.db.cf_handle(CF_CONFIG).unwrap();
-        self.db.put_cf(cf, key.as_bytes(), value)?;
+        self.db.put_cf(self.cf(CF_CONFIG)?, key.as_bytes(), value)?;
         Ok(())
     }
 
     pub fn get_config(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let cf = self.db.cf_handle(CF_CONFIG).unwrap();
-        Ok(self.db.get_cf(cf, key.as_bytes())?)
+        Ok(self.db.get_cf(self.cf(CF_CONFIG)?, key.as_bytes())?)
     }
 
     pub fn flush(&self) -> Result<()> {
         self.db.flush()?;
         Ok(())
     }
+}
+
+fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+    postcard::to_stdvec(value)
+        .map_err(|e| crate::Error::Internal(format!("cannot encode metadata: {}", e)))
+}
+
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    postcard::from_bytes(bytes).map_err(|e| crate::Error::MetadataCorrupted(e.to_string()))
 }
 
 #[cfg(test)]
@@ -212,7 +242,6 @@ mod tests {
             address: "http://localhost:6000".to_string(),
             grpc_address: "http://localhost:6001".to_string(),
             state: NodeState::Alive,
-            shards: vec![0, 1, 2],
             total_keys: 100,
             total_bytes: 1024000,
             free_bytes: 5000000,
@@ -223,9 +252,36 @@ mod tests {
 
         let retrieved = store.get_volume("vol-1").unwrap().unwrap();
         assert_eq!(retrieved.volume_id, "vol-1");
-        assert_eq!(retrieved.shards.len(), 3);
 
         let volumes = store.list_volumes().unwrap();
         assert_eq!(volumes.len(), 1);
+    }
+
+    #[test]
+    fn a_store_without_the_format_version_is_refused() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("meta");
+        {
+            let store = MetadataStore::open(&path).unwrap();
+            store
+                .put_key(&KeyMetadata {
+                    key: "k".into(),
+                    blob_id: "k#1".into(),
+                    replicas: vec![],
+                    size: 0,
+                    blake3: String::new(),
+                    created_at: 0,
+                    updated_at: 0,
+                    state: KeyState::Active,
+                })
+                .unwrap();
+            // What a 2.x store looks like: data, and no format version.
+            store
+                .db
+                .delete_cf(store.cf(CF_CONFIG).unwrap(), FORMAT_KEY)
+                .unwrap();
+        }
+        let error = MetadataStore::open(&path).err().unwrap();
+        assert!(error.to_string().contains("minikv 2.x"), "{}", error);
     }
 }

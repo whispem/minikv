@@ -49,8 +49,8 @@ pub fn parse_duration(s: &str) -> crate::Result<std::time::Duration> {
     let (num_str, unit) = if let Some(stripped) = s.strip_suffix("ms") {
         (stripped, "ms")
     } else {
-        let _unit = s.chars().last().unwrap();
-        (&s[..s.len() - 1], &s[s.len() - 1..])
+        let split = s.char_indices().last().map(|(at, _)| at).unwrap_or(0);
+        s.split_at(split)
     };
 
     let num: u64 = num_str
@@ -77,14 +77,14 @@ pub fn parse_duration(s: &str) -> crate::Result<std::time::Duration> {
 pub fn timestamp_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_secs()
 }
 
 pub fn timestamp_now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_millis() as u64
 }
 

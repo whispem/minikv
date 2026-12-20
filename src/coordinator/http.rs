@@ -331,10 +331,7 @@ async fn health_live() -> impl IntoResponse {
         axum::Json(json!({
             "alive": true,
             "version": env!("CARGO_PKG_VERSION"),
-            "timestamp": std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs(),
+            "timestamp": crate::common::timestamp_now(),
         })),
     )
 }

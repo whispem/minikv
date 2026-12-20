@@ -1,19 +1,30 @@
-//! Write-Ahead Log (WAL) implementation
+//! Write-ahead log of a volume.
 //!
-//! Ensures durability by writing operations to a log before applying them.
-//! WAL format: `[MAGIC][SEQUENCE][OP][KEY_LEN][VALUE_LEN][KEY][VALUE][CRC32]`
+//! Each entry: `[MAGIC][SEQUENCE][OP][KEY_LEN][VALUE_LEN][KEY][VALUE][CRC32]`.
+//! Every append is flushed and fsynced before it returns.
 //!
-//! This module provides append-only logging for all write and delete operations.
-//! On recovery, the log is replayed to restore the latest state.
+//! On open, an entry cut short at the end of the file, or followed only by
+//! zeros, is a write that a crash interrupted: the file is truncated before
+//! it, so that new entries never follow an unreadable one. Any other
+//! unreadable entry is corruption, and the WAL does not open.
+//!
+//! After a failed write or fsync, the file holds bytes that the WAL cannot
+//! account for: the WAL refuses every later append, until it is opened again.
 
-use crate::common::{Error, Result, WalSyncPolicy, crc32};
+use crate::common::config::MAX_VALUE_BYTES;
+use crate::common::{Error, Result, crc32};
 use std::fs::{File, OpenOptions};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const WAL_MAGIC: [u8; 4] = [0x57, 0x41, 0x4C, 0x31]; // "WAL1"
 const OP_PUT: u8 = 1;
 const OP_DELETE: u8 = 2;
+/// Magic, sequence, op, key length and value length.
+const ENTRY_HEADER: u64 = 4 + 8 + 1 + 4 + 4;
+const CHECKSUM_LEN: u64 = 4;
+/// Longest key accepted when reading: a longer length is corruption.
+const MAX_KEY_LEN: usize = 64 * 1024;
 
 /// Represents a single operation in the log, either a write (Put) or a delete.
 #[derive(Debug, Clone)]
@@ -28,79 +39,142 @@ pub enum WalOp {
     Delete { key: String },
 }
 
-/// Main WAL structure. Handles appending operations and syncing to disk.
 pub struct Wal {
     path: PathBuf,
     writer: BufWriter<File>,
     next_sequence: u64,
-    sync_policy: WalSyncPolicy,
+    failed: bool,
+}
+
+/// Why reading an entry stopped.
+enum ReadStop {
+    /// The file ended inside the entry.
+    CutShort,
+    /// The entry is complete but unreadable; it ends at this offset.
+    Unreadable(u64, String),
+    Io(std::io::Error),
 }
 
 impl Wal {
-    /// If the file exists, finds the last sequence number to continue appending.
-    pub fn open(path: impl AsRef<Path>, sync_policy: WalSyncPolicy) -> Result<Self> {
+    /// Opens the WAL, drops a tail that a crash cut short, and continues the
+    /// sequence after the last entry.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
-
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-
-        let file = OpenOptions::new()
+        let created = !path.exists();
+        let mut file = OpenOptions::new()
             .create(true)
-            .append(true)
             .read(true)
+            .write(true)
+            .truncate(false)
             .open(&path)?;
+        if created && let Some(parent) = path.parent() {
+            File::open(parent)?.sync_all()?;
+        }
 
-        let next_sequence = Self::find_last_sequence(&path)?;
+        let (valid_len, next_sequence) = Self::check(&path, &file)?;
+        let length = file.metadata()?.len();
+        if valid_len < length {
+            tracing::warn!(
+                "{}: the entry at offset {} was cut short by a crash; the WAL is \
+                 truncated there",
+                path.display(),
+                valid_len
+            );
+            file.set_len(valid_len)?;
+            file.sync_all()?;
+        }
+        file.seek(SeekFrom::Start(valid_len))?;
 
         Ok(Self {
             path,
             writer: BufWriter::new(file),
             next_sequence,
-            sync_policy,
+            failed: false,
         })
     }
 
-    fn find_last_sequence(path: &Path) -> Result<u64> {
-        let file = match File::open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(e.into()),
-        };
-
-        let mut reader = BufReader::new(file);
-        let mut max_seq = None;
-
-        loop {
-            match Self::read_entry_internal(&mut reader) {
-                Ok(Some(entry)) => {
-                    max_seq = Some(max_seq.unwrap_or(0).max(entry.sequence));
+    /// The length of the readable entries at the start of the file, and the
+    /// sequence that follows them. Fails on corruption.
+    fn check(path: &Path, file: &File) -> Result<(u64, u64)> {
+        let length = file.metadata()?.len();
+        let mut reader = BufReader::new(file.try_clone()?);
+        let mut offset = 0u64;
+        let mut next_sequence = 0u64;
+        while offset < length {
+            match Self::read_entry(&mut reader, offset) {
+                Ok((entry, end)) => {
+                    next_sequence = next_sequence.max(entry.sequence + 1);
+                    offset = end;
                 }
-                Ok(None) => break,
-                Err(_) => break, // Corrupted entry, stop reading
+                Err(ReadStop::CutShort) => return Ok((offset, next_sequence)),
+                Err(ReadStop::Unreadable(end, reason)) => {
+                    if end >= length || Self::zeros_from(file, offset, length)? {
+                        return Ok((offset, next_sequence));
+                    }
+                    return Err(Error::Wal(format!(
+                        "{} is corrupted at offset {} ({}), and more entries follow: \
+                         it does not open, since dropping them could lose acknowledged \
+                         writes",
+                        path.display(),
+                        offset,
+                        reason
+                    )));
+                }
+                Err(ReadStop::Io(e)) => return Err(e.into()),
             }
         }
+        Ok((offset, next_sequence))
+    }
 
-        Ok(max_seq.map(|s| s + 1).unwrap_or(0))
+    /// Whether the bytes of `file` from `offset` to `length` are all zeros,
+    /// as a file system can leave after a crash.
+    fn zeros_from(file: &File, offset: u64, length: u64) -> Result<bool> {
+        let mut reader = BufReader::new(file.try_clone()?);
+        reader.seek(SeekFrom::Start(offset))?;
+        let mut buffer = [0u8; 8192];
+        let mut left = length - offset;
+        while left > 0 {
+            let n = reader.read(&mut buffer[..left.min(8192) as usize])?;
+            if n == 0 {
+                break;
+            }
+            if buffer[..n].iter().any(|&b| b != 0) {
+                return Ok(false);
+            }
+            left -= n as u64;
+        }
+        Ok(true)
     }
 
     pub fn append_put(&mut self, key: &str, value: &[u8]) -> Result<u64> {
-        let sequence = self.next_sequence;
-        self.next_sequence += 1;
-
-        self.write_entry(sequence, OP_PUT, key, Some(value))?;
-        self.maybe_sync()?;
-
-        Ok(sequence)
+        self.append(OP_PUT, key, Some(value))
     }
 
     pub fn append_delete(&mut self, key: &str) -> Result<u64> {
+        self.append(OP_DELETE, key, None)
+    }
+
+    fn append(&mut self, op: u8, key: &str, value: Option<&[u8]>) -> Result<u64> {
+        if self.failed {
+            return Err(Error::Wal(format!(
+                "{}: an earlier write failed; the volume must be restarted",
+                self.path.display()
+            )));
+        }
         let sequence = self.next_sequence;
+        let result = self.write_entry(sequence, op, key, value).and_then(|()| {
+            self.writer.flush()?;
+            self.writer.get_ref().sync_all()?;
+            Ok(())
+        });
+        if let Err(e) = result {
+            self.failed = true;
+            return Err(e);
+        }
         self.next_sequence += 1;
-
-        self.write_entry(sequence, OP_DELETE, key, None)?;
-        self.maybe_sync()?;
-
         Ok(sequence)
     }
 
@@ -113,165 +187,129 @@ impl Wal {
     ) -> Result<()> {
         let key_bytes = key.as_bytes();
         let val_bytes = value.unwrap_or(&[]);
+        let key_len = u32::try_from(key_bytes.len())
+            .map_err(|_| Error::Wal(format!("key of {} bytes is too long", key_bytes.len())))?;
+        let val_len = u32::try_from(val_bytes.len())
+            .map_err(|_| Error::Wal(format!("value of {} bytes is too large", val_bytes.len())))?;
 
-        self.writer.write_all(&WAL_MAGIC)?;
-        self.writer.write_all(&sequence.to_le_bytes())?;
-        self.writer.write_all(&[op])?;
-        self.writer
-            .write_all(&(key_bytes.len() as u32).to_le_bytes())?;
-        self.writer
-            .write_all(&(val_bytes.len() as u32).to_le_bytes())?;
-
-        self.writer.write_all(key_bytes)?;
+        let mut entry =
+            Vec::with_capacity(ENTRY_HEADER as usize + key_bytes.len() + val_bytes.len() + 4);
+        entry.extend_from_slice(&WAL_MAGIC);
+        entry.extend_from_slice(&sequence.to_le_bytes());
+        entry.push(op);
+        entry.extend_from_slice(&key_len.to_le_bytes());
+        entry.extend_from_slice(&val_len.to_le_bytes());
+        entry.extend_from_slice(key_bytes);
         if op == OP_PUT {
-            self.writer.write_all(val_bytes)?;
+            entry.extend_from_slice(val_bytes);
         }
-
-        let mut checksum_data = Vec::new();
-        checksum_data.extend_from_slice(&sequence.to_le_bytes());
-        checksum_data.push(op);
-        checksum_data.extend_from_slice(&(key_bytes.len() as u32).to_le_bytes());
-        checksum_data.extend_from_slice(&(val_bytes.len() as u32).to_le_bytes());
-        checksum_data.extend_from_slice(key_bytes);
-        if op == OP_PUT {
-            checksum_data.extend_from_slice(val_bytes);
-        }
-
-        let checksum = crc32(&checksum_data);
-        self.writer.write_all(&checksum.to_le_bytes())?;
-
+        let checksum = crc32(&entry[WAL_MAGIC.len()..]);
+        entry.extend_from_slice(&checksum.to_le_bytes());
+        self.writer.write_all(&entry)?;
         Ok(())
     }
 
-    fn maybe_sync(&mut self) -> Result<()> {
-        match self.sync_policy {
-            WalSyncPolicy::Always => {
-                self.writer.flush()?;
-                self.writer.get_ref().sync_all()?;
-            }
-            WalSyncPolicy::Interval => {
-                self.writer.flush()?;
-            }
-            WalSyncPolicy::Never => {}
-        }
-        Ok(())
-    }
-
+    /// Calls `callback` on each entry of the WAL at `path`, which
+    /// [`Wal::open`] has checked.
     pub fn replay<F>(path: impl AsRef<Path>, mut callback: F) -> Result<()>
     where
         F: FnMut(WalEntry) -> Result<()>,
     {
-        let file = match File::open(path.as_ref()) {
+        let path = path.as_ref();
+        let file = match File::open(path) {
             Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e.into()),
         };
-
+        let length = file.metadata()?.len();
         let mut reader = BufReader::new(file);
-
-        loop {
-            match Self::read_entry_internal(&mut reader) {
-                Ok(Some(entry)) => callback(entry)?,
-                Ok(None) => break,
-                Err(e) => {
-                    tracing::warn!("WAL replay stopped at corrupted entry: {}", e);
-                    break;
+        let mut offset = 0u64;
+        while offset < length {
+            match Self::read_entry(&mut reader, offset) {
+                Ok((entry, end)) => {
+                    callback(entry)?;
+                    offset = end;
+                }
+                Err(ReadStop::Io(e)) => return Err(e.into()),
+                Err(ReadStop::CutShort) | Err(ReadStop::Unreadable(..)) => {
+                    return Err(Error::Wal(format!(
+                        "{}: unreadable entry at offset {}",
+                        path.display(),
+                        offset
+                    )));
                 }
             }
         }
-
         Ok(())
     }
 
-    fn read_entry_internal<R: Read>(reader: &mut R) -> Result<Option<WalEntry>> {
-        let mut magic = [0u8; 4];
-        match reader.read_exact(&mut magic) {
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e.into()),
+    /// Reads the entry that starts at `offset`, and returns it with the
+    /// offset where it ends.
+    fn read_entry<R: Read>(
+        reader: &mut R,
+        offset: u64,
+    ) -> std::result::Result<(WalEntry, u64), ReadStop> {
+        let read = |reader: &mut R, buffer: &mut [u8]| match reader.read_exact(buffer) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => Err(ReadStop::CutShort),
+            Err(e) => Err(ReadStop::Io(e)),
+        };
+        let mut header = [0u8; ENTRY_HEADER as usize];
+        read(reader, &mut header)?;
+        let unreadable_header =
+            |reason: &str| ReadStop::Unreadable(offset + ENTRY_HEADER, reason.to_string());
+        if header[..4] != WAL_MAGIC {
+            return Err(unreadable_header("bad magic"));
         }
-
-        if magic != WAL_MAGIC {
-            return Err(Error::Wal("Invalid WAL magic".into()));
+        let mut sequence = [0u8; 8];
+        sequence.copy_from_slice(&header[4..12]);
+        let sequence = u64::from_le_bytes(sequence);
+        let op = header[12];
+        let mut key_len = [0u8; 4];
+        key_len.copy_from_slice(&header[13..17]);
+        let key_len = u32::from_le_bytes(key_len) as usize;
+        let mut val_len = [0u8; 4];
+        val_len.copy_from_slice(&header[17..21]);
+        let val_len = u32::from_le_bytes(val_len) as usize;
+        if op != OP_PUT && op != OP_DELETE {
+            return Err(unreadable_header("unknown operation"));
         }
+        if key_len > MAX_KEY_LEN || val_len > MAX_VALUE_BYTES {
+            return Err(unreadable_header("impossible length"));
+        }
+        let body_len = key_len + if op == OP_PUT { val_len } else { 0 };
+        let end = offset + ENTRY_HEADER + body_len as u64 + CHECKSUM_LEN;
 
-        let mut seq_bytes = [0u8; 8];
-        reader.read_exact(&mut seq_bytes)?;
-        let sequence = u64::from_le_bytes(seq_bytes);
+        let mut body = vec![0u8; body_len];
+        read(reader, &mut body)?;
+        let mut checksum = [0u8; 4];
+        read(reader, &mut checksum)?;
 
-        let mut op = [0u8; 1];
-        reader.read_exact(&mut op)?;
-
-        let mut key_len_bytes = [0u8; 4];
-        reader.read_exact(&mut key_len_bytes)?;
-        let key_len = u32::from_le_bytes(key_len_bytes) as usize;
-
-        let mut val_len_bytes = [0u8; 4];
-        reader.read_exact(&mut val_len_bytes)?;
-        let val_len = u32::from_le_bytes(val_len_bytes) as usize;
-
-        let mut key_bytes = vec![0u8; key_len];
-        reader.read_exact(&mut key_bytes)?;
-        let key =
-            String::from_utf8(key_bytes).map_err(|_| Error::Wal("Invalid UTF-8 in key".into()))?;
-
-        let value = if op[0] == OP_PUT {
-            let mut val = vec![0u8; val_len];
-            reader.read_exact(&mut val)?;
-            Some(val)
+        let mut covered = header[4..].to_vec();
+        covered.extend_from_slice(&body);
+        if crc32(&covered) != u32::from_le_bytes(checksum) {
+            return Err(ReadStop::Unreadable(end, "checksum mismatch".into()));
+        }
+        let value = body.split_off(key_len);
+        let key = String::from_utf8(body)
+            .map_err(|_| ReadStop::Unreadable(end, "key is not UTF-8".into()))?;
+        let op = if op == OP_PUT {
+            WalOp::Put { key, value }
         } else {
-            None
+            WalOp::Delete { key }
         };
-
-        let mut checksum_bytes = [0u8; 4];
-        reader.read_exact(&mut checksum_bytes)?;
-        let stored_checksum = u32::from_le_bytes(checksum_bytes);
-
-        let mut checksum_data = Vec::new();
-        checksum_data.extend_from_slice(&seq_bytes);
-        checksum_data.push(op[0]);
-        checksum_data.extend_from_slice(&key_len_bytes);
-        checksum_data.extend_from_slice(&val_len_bytes);
-        checksum_data.extend_from_slice(key.as_bytes());
-        if let Some(ref v) = value {
-            checksum_data.extend_from_slice(v);
-        }
-
-        let computed_checksum = crc32(&checksum_data);
-        if computed_checksum != stored_checksum {
-            return Err(Error::Wal("Checksum mismatch".into()));
-        }
-
-        let wal_op = match op[0] {
-            OP_PUT => WalOp::Put {
-                key,
-                value: value.unwrap(),
-            },
-            OP_DELETE => WalOp::Delete { key },
-            _ => return Err(Error::Wal(format!("Unknown op code: {}", op[0]))),
-        };
-
-        Ok(Some(WalEntry {
-            sequence,
-            op: wal_op,
-        }))
+        Ok((WalEntry { sequence, op }, end))
     }
 
+    /// Empties the WAL.
     pub fn truncate(&mut self) -> Result<()> {
         self.writer.flush()?;
-        drop(std::mem::replace(
-            &mut self.writer,
-            BufWriter::new(File::open(&self.path)?),
-        ));
-
-        let file = OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(&self.path)?;
-
-        self.writer = BufWriter::new(file);
+        let file = self.writer.get_ref();
+        file.set_len(0)?;
+        file.sync_all()?;
+        self.writer.get_mut().seek(SeekFrom::Start(0))?;
         self.next_sequence = 0;
-
+        self.failed = false;
         Ok(())
     }
 
@@ -293,7 +331,7 @@ mod tests {
         let wal_path = dir.path().join("test.wal");
 
         {
-            let mut wal = Wal::open(&wal_path, WalSyncPolicy::Always).unwrap();
+            let mut wal = Wal::open(&wal_path).unwrap();
 
             let seq1 = wal.append_put("key1", b"value1").unwrap();
             let seq2 = wal.append_put("key2", b"value2").unwrap();
@@ -333,14 +371,14 @@ mod tests {
         let wal_path = dir.path().join("reopen.wal");
 
         {
-            let mut wal = Wal::open(&wal_path, WalSyncPolicy::Always).unwrap();
+            let mut wal = Wal::open(&wal_path).unwrap();
             wal.append_put("key1", b"value1").unwrap();
             wal.append_put("key2", b"value2").unwrap();
             wal.sync().unwrap();
         }
 
         {
-            let mut wal = Wal::open(&wal_path, WalSyncPolicy::Always).unwrap();
+            let mut wal = Wal::open(&wal_path).unwrap();
             assert_eq!(wal.next_sequence, 2);
             let seq = wal.append_put("key3", b"value3").unwrap();
             assert_eq!(seq, 2);
@@ -355,5 +393,82 @@ mod tests {
         .unwrap();
 
         assert_eq!(count, 3);
+    }
+
+    fn three_entries(path: &Path) -> Vec<u8> {
+        let mut wal = Wal::open(path).unwrap();
+        wal.append_put("a", b"one").unwrap();
+        wal.append_delete("a").unwrap();
+        wal.append_put("b", b"two").unwrap();
+        drop(wal);
+        std::fs::read(path).unwrap()
+    }
+
+    fn replayed(path: &Path) -> Vec<u64> {
+        let mut sequences = Vec::new();
+        Wal::replay(path, |entry| {
+            sequences.push(entry.sequence);
+            Ok(())
+        })
+        .unwrap();
+        sequences
+    }
+
+    /// A crash can stop an append at any byte: every cut keeps the entries
+    /// before it, and new entries follow them, never the cut one.
+    #[test]
+    fn a_wal_cut_at_any_byte_keeps_the_entries_before_the_cut() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("wal.log");
+        let full = three_entries(&path);
+        let ends = {
+            let mut ends = Vec::new();
+            let mut reader = std::io::Cursor::new(&full);
+            let mut offset = 0;
+            while let Ok((_, end)) = Wal::read_entry(&mut reader, offset) {
+                ends.push(end);
+                offset = end;
+            }
+            ends
+        };
+        for cut in 0..full.len() {
+            std::fs::write(&path, &full[..cut]).unwrap();
+            let complete = ends.iter().filter(|&&end| end as usize <= cut).count();
+            let mut wal = Wal::open(&path).unwrap();
+            assert_eq!(wal.next_sequence, complete as u64, "cut at {}", cut);
+            wal.append_put("c", b"new").unwrap();
+            drop(wal);
+            let expected: Vec<u64> = (0..=complete as u64).collect();
+            assert_eq!(replayed(&path), expected, "cut at {}", cut);
+        }
+    }
+
+    #[test]
+    fn a_tail_of_zeros_is_a_torn_write() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("wal.log");
+        let mut bytes = three_entries(&path);
+        bytes.extend_from_slice(&[0u8; 100]);
+        std::fs::write(&path, &bytes).unwrap();
+        let wal = Wal::open(&path).unwrap();
+        assert_eq!(wal.next_sequence, 3);
+        assert_eq!(replayed(&path), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn corruption_before_the_last_entry_stops_the_open() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("wal.log");
+        let mut bytes = three_entries(&path);
+        // One flipped bit in the key of the first entry.
+        bytes[ENTRY_HEADER as usize] ^= 0x01;
+        std::fs::write(&path, &bytes).unwrap();
+        let error = Wal::open(&path).err().unwrap();
+        assert!(
+            error.to_string().contains("is corrupted at offset 0"),
+            "{}",
+            error
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 }
