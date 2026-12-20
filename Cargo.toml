@@ -11,68 +11,49 @@ categories = ["database-implementations", "network-programming"]
 rust-version = "1.88"
 
 [dependencies]
-# Persistent storage backends
-sled = { version = "0.34", optional = true }
-# Async runtime
+# Async runtime of every node.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "fs", "signal", "time"] }
-# gRPC
+# Internal RPCs between nodes (Raft, two-phase commit), and the code generated from proto/kv.proto.
 tonic = { version = "0.12", features = ["tls"] }
 prost = "0.13"
-# HTTP server (public API)
+# Public HTTP API, and its TLS listener.
 axum = "0.7"
-tower = { version = "0.5", features = ["util", "timeout"] }
-# Metadata store
+axum-server = { version = "0.8", features = ["tls-rustls"] }
+# HTTP client of the CLI and of the volume heartbeats.
+reqwest = { version = "0.12", default-features = false }
+# Metadata store of the coordinators.
 rocksdb = "0.25"
-# Serialization
+# JSON of the HTTP API, and the Raft log encoding.
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 bincode = "1.3"
-# Crypto & hashing
+# Checksums of blobs, WAL records and Raft log entries.
 blake3 = "1.5"
 crc32fast = "1.4"
-# Bloom filters
+# Bloom filter of the volume index.
 bloomfilter = "3.0.1"
-# Error handling
+# Errors of the library, and of the binaries.
 thiserror = "1.0"
 anyhow = "1.0"
-# Logging & tracing
+# Logs.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-# CLI
+# Command-line parsing.
 clap = { version = "4", features = ["derive"] }
-# URL encoding
+# Configuration file and MINIKV_ environment variables.
+config = { version = "0.15.19", default-features = false, features = ["toml"] }
+# Encoding of keys in URLs and file names.
 percent-encoding = "2.3"
-# Byte utilities
-bytes = "1.11"
-# HTTP client (for volume pull operations)
-reqwest = { version = "0.12", features = ["stream"] }
-tokio-stream = "0.1"
-uuid = { version = "1.19.0", features = ["v4"] }
+# Raft election timeouts, and S3 upload ids.
 rand = "0.8"
-once_cell = "1.21.3"
-config = { version = "0.15.19", features = ["toml"] }
-axum-server = { version = "0.8", features = ["tls-rustls"] }
-tokio-rustls = "0.26.4"
-rustls = "0.23.35"
-rustls-pemfile = "2.2.0"
-# Compression (v0.5.0)
-lz4 = "1.28"
+# Concurrent RPCs to peers and volumes, and the blob stream of the volume Pull RPC.
 futures-util = "0.3"
-# Async traits of the tonic services
-async-trait = "0.1"
-
+tokio-stream = "0.1"
 
 [dev-dependencies]
+# tests/generated_proto.rs regenerates src/generated/minikv.rs.
 tonic-build = "0.12"
 tempfile = "3.10"
-criterion = { version = "0.5", features = ["html_reports"] }
-tokio-test = "0.4"
-
-[features]
-default = []
-rocksdb = []
-sled-backend = ["sled"]
-heavy-tests = []
 
 [[bin]]
 name = "minikv-coord"
@@ -91,6 +72,3 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-
-[profile.bench]
-inherits = "release"

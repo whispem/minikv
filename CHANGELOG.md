@@ -13,10 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
 - The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
+- Dependencies updated within their semver ranges: `cargo audit` reports no known vulnerability (32 before).
+- Each dependency in `Cargo.toml` has a one-line reason. `reqwest` builds without its default features, so minikv no longer links OpenSSL, and `config` reads only TOML.
+- The CI runs `cargo audit` and `cargo deny` (advisories, licenses, sources, configured in `deny.toml`).
 - Building minikv no longer needs `protoc`: the code generated from `proto/kv.proto` is committed in `src/generated/minikv.rs`, and `build.rs` is gone. `make proto` regenerates it, and `tests/generated_proto.rs` fails when it does not match the proto file.
 
 ### Removed
 
+- **BREAKING (library):** LZ4 compression of blobs (`CompressionMode`, `BlobStore::open_with_compression`, `set_compression` and `compression_mode`); the volume server never turned it on. A volume that holds a compressed record written by 2.x does not open, with an error that names the file and the offset.
+- **BREAKING:** the `sled-backend`, `rocksdb` and `heavy-tests` Cargo features; none of them changed the build.
+- **BREAKING (library):** `init_global_store` and `get_global_store`; nothing called them.
 - **BREAKING (library):** the items deprecated in 2.0.1: `ConsistentHashRing`, `blob_prefix`, `PlacementManager::get_shard`, `rebalance` and `get_shard_volumes`, `Error::ShardNotFound`, `VolumeGrpcService::new`, the `volume::http` module (`get_location`, `Location`), and the `bloom_false_positives` and `compressed_blobs` fields of `StoreStats`; they were never wired in or always returned 0. `shard_key` goes with them, and `PlacementManager::new` takes only the replication factor.
 - **BREAKING:** the `Join`, `Heartbeat`, `Range`, `Batch` and `InstallSnapshot` RPCs of `CoordinatorInternal` and the `Stats` RPC of `VolumeInternal`, with their messages; no minikv node called them, `Join` wrote to the metadata without going through Raft, and `InstallSnapshot` only answered `unimplemented`.
 - **BREAKING:** the vector API: `POST /vector/upsert`, `POST /vector/query`, `GET /admin/vector/stats` and the `vector_index.json` file; the index was a JSON file rewritten on every upsert and was not replicated.
