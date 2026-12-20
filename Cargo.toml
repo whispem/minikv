@@ -9,6 +9,7 @@ repository = "https://github.com/whispem/minikv"
 keywords = ["distributed", "kv-store", "raft", "consensus", "storage"]
 categories = ["database-implementations", "network-programming"]
 rust-version = "1.88"
+exclude = ["fuzz/"]
 
 [dependencies]
 # Async runtime of every node.

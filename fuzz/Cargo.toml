@@ -1,0 +1,54 @@
+[package]
+name = "minikv-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+libfuzzer-sys = "0.4"
+minikv = { path = ".." }
+crc32fast = "1"
+tempfile = "3"
+
+# Kept out of the minikv package: cargo fuzz builds it on its own.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "raft_storage"
+path = "fuzz_targets/raft_storage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wal"
+path = "fuzz_targets/wal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "volume_store"
+path = "fuzz_targets/volume_store.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "raft_command"
+path = "fuzz_targets/raft_command.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "client_input"
+path = "fuzz_targets/client_input.rs"
+test = false
+doc = false
+bench = false
