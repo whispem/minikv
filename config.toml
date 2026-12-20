@@ -1,5 +1,0 @@
-# Read by minikv-coord when it starts from this directory, as in CI and in
-# `make test`. Without a [coordinator] section, the coordinator takes all its
-# settings from its flags. See config.toml.example for the format.
-node_id = 'coord-s3'
-role = 'coordinator'

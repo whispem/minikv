@@ -34,6 +34,10 @@ coord-s3extra-*.log
 vol-s3extra-*.log
 config-*.toml
 
+# Local configuration of minikv-coord (see config.toml.example)
+/config.toml
+/config.local.toml
+
 # Ignore all log files
 *.log
 
