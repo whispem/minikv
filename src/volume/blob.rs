@@ -2,7 +2,7 @@
 //!
 //! Values are appended to numbered segment files of 64 MiB: segment 123 is
 //! `23/01/seg_0123.blob` in the data directory. A record holds the key, the
-//! value (compressed with LZ4 when compression is on and helps) and a CRC32
+//! value and a CRC32
 //! that every read checks. An in-memory index maps each key to its current
 //! record, and a Bloom filter answers most lookups of absent keys.
 //!
@@ -15,7 +15,6 @@
 //!   [`BlobStore::cleanup_expired`] applies. Expiries live in memory and in
 //!   index snapshots only: after a restart, a key keeps its expiry only if its
 //!   record has not changed since the last [`BlobStore::save_snapshot`].
-//! - LZ4 compression, off by default ([`BlobStore::set_compression`]).
 //!
 //! There is no compaction: the segments and the WAL only grow.
 
@@ -29,10 +28,11 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const BLOB_MAGIC: [u8; 4] = [0x42, 0x4C, 0x4F, 0x42];
-const BLOB_MAGIC_COMPRESSED: [u8; 4] = [0x42, 0x4C, 0x4F, 0x43]; // BLOC
+/// Magic of the LZ4-compressed records that 2.x wrote when compression was
+/// turned on in the library. 3.0.0 does not read them.
+const BLOB_MAGIC_COMPRESSED: [u8; 4] = [0x42, 0x4C, 0x4F, 0x43];
 const SEGMENT_SIZE: u64 = 64 * 1024 * 1024;
 const MAX_SEGMENTS: u64 = 1000;
-const COMPRESSION_THRESHOLD: usize = 128;
 /// Magic, key length, stored value length and original value length.
 const HEADER_LEN: u64 = 4 + 4 + 8 + 8;
 const CHECKSUM_LEN: u64 = 4;
@@ -46,13 +46,6 @@ pub struct StoreStats {
     pub keys_with_ttl: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CompressionMode {
-    #[default]
-    None,
-    Lz4,
-}
-
 pub struct BlobStore {
     data_path: PathBuf,
 
@@ -62,27 +55,12 @@ pub struct BlobStore {
     current_segment: u64,
     current_offset: u64,
     sync_policy: WalSyncPolicy,
-    compression: CompressionMode,
 }
 
 /// A record found while scanning the segments.
 struct ScannedRecord {
     location: BlobLocation,
     checksum: u32,
-    compressed: bool,
-}
-
-impl ScannedRecord {
-    /// Whether this record stores the value of a put, given the checksum that
-    /// the put's record would have uncompressed and the size of its value. A
-    /// compressed record can only be matched by its size.
-    fn holds(&self, checksum: u32, size: u64) -> bool {
-        if self.compressed {
-            self.location.size == size
-        } else {
-            self.checksum == checksum
-        }
-    }
 }
 
 /// The records of each key, in the order they were written.
@@ -128,10 +106,9 @@ impl BlobStore {
         Wal::replay(&wal_file, |entry: WalEntry| {
             match entry.op {
                 WalOp::Put { key, value } => {
-                    let size = value.len() as u64;
-                    let checksum = record_checksum(key.as_bytes(), &value, size);
+                    let checksum = record_checksum(key.as_bytes(), &value, value.len() as u64);
                     let record = records.get_mut(&key).and_then(|queue| {
-                        let position = queue.iter().position(|r| r.holds(checksum, size))?;
+                        let position = queue.iter().position(|r| r.checksum == checksum)?;
                         // The earlier records of this key were written before
                         // this put's record, which supersedes them.
                         skipped += position;
@@ -229,27 +206,7 @@ impl BlobStore {
             current_segment,
             current_offset,
             sync_policy,
-            compression: CompressionMode::None,
         })
-    }
-
-    pub fn open_with_compression(
-        data_path: &Path,
-        wal_path: &Path,
-        sync_policy: WalSyncPolicy,
-        compression: CompressionMode,
-    ) -> Result<Self> {
-        let mut store = Self::open(data_path, wal_path, sync_policy)?;
-        store.compression = compression;
-        Ok(store)
-    }
-
-    pub fn set_compression(&mut self, mode: CompressionMode) {
-        self.compression = mode;
-    }
-
-    pub fn compression_mode(&self) -> CompressionMode {
-        self.compression
     }
 
     pub fn put_with_ttl(&mut self, key: &str, value: &[u8], ttl_ms: Option<u64>) -> Result<()> {
@@ -386,30 +343,16 @@ impl BlobStore {
         file.seek(SeekFrom::Start(offset))?;
         let mut writer = BufWriter::new(&file);
 
-        let (write_value, is_compressed) =
-            if self.compression == CompressionMode::Lz4 && value.len() >= COMPRESSION_THRESHOLD {
-                match lz4::block::compress(value, None, true) {
-                    Ok(compressed) if compressed.len() < value.len() => (compressed, true),
-                    _ => (value.to_vec(), false), // Fallback to uncompressed if compression doesn't help
-                }
-            } else {
-                (value.to_vec(), false)
-            };
-
-        let magic = if is_compressed {
-            BLOB_MAGIC_COMPRESSED
-        } else {
-            BLOB_MAGIC
-        };
-        writer.write_all(&magic)?;
+        let write_value = value;
+        writer.write_all(&BLOB_MAGIC)?;
 
         writer.write_all(&(key.len() as u32).to_le_bytes())?;
         writer.write_all(&(write_value.len() as u64).to_le_bytes())?;
         writer.write_all(&(value.len() as u64).to_le_bytes())?;
         writer.write_all(key.as_bytes())?;
-        writer.write_all(&write_value)?;
+        writer.write_all(write_value)?;
 
-        let checksum = record_checksum(key.as_bytes(), &write_value, value.len() as u64);
+        let checksum = record_checksum(key.as_bytes(), write_value, value.len() as u64);
         writer.write_all(&checksum.to_le_bytes())?;
         writer.flush()?;
 
@@ -451,8 +394,10 @@ impl BlobStore {
         let mut magic = [0u8; 4];
         reader.read_exact(&mut magic)?;
 
-        let is_compressed = magic == BLOB_MAGIC_COMPRESSED;
-        if magic != BLOB_MAGIC && !is_compressed {
+        if magic == BLOB_MAGIC_COMPRESSED {
+            return Err(compressed_record(&segment_file, location.offset));
+        }
+        if magic != BLOB_MAGIC {
             return Err(crate::Error::Corrupted("Invalid blob magic".into()));
         }
 
@@ -485,16 +430,7 @@ impl BlobStore {
             });
         }
 
-        if is_compressed {
-            // The compressed block starts with the value size, which
-            // `write_blob_to_segment` asks LZ4 to prepend.
-            match lz4::block::decompress(&value, None) {
-                Ok(decompressed) if decompressed.len() == orig_len => Ok(Some(decompressed)),
-                _ => Err(crate::Error::Corrupted("LZ4 decompression failed".into())),
-            }
-        } else {
-            Ok(Some(value))
-        }
+        Ok(Some(value))
     }
 
     /// Scans every segment, in segment order. Returns the records of each key
@@ -564,8 +500,10 @@ impl BlobStore {
             let mut header = [0u8; HEADER_LEN as usize];
             reader.read_exact(&mut header)?;
             let magic: [u8; 4] = header[0..4].try_into().unwrap();
-            let compressed = magic == BLOB_MAGIC_COMPRESSED;
-            if magic != BLOB_MAGIC && !compressed {
+            if magic == BLOB_MAGIC_COMPRESSED {
+                return Err(compressed_record(path, offset));
+            }
+            if magic != BLOB_MAGIC {
                 return Ok(SegmentEnd::Damaged(offset));
             }
             let key_len = u32::from_le_bytes(header[4..8].try_into().unwrap()) as u64;
@@ -599,13 +537,21 @@ impl BlobStore {
                         expires_at: None,
                     },
                     checksum: u32::from_le_bytes(checksum),
-                    compressed,
                 });
             offset = end;
         }
 
         Ok(SegmentEnd::Clean(offset))
     }
+}
+
+fn compressed_record(path: &Path, offset: u64) -> crate::Error {
+    crate::Error::Corrupted(format!(
+        "{} holds an LZ4-compressed record at offset {}: minikv 3.0.0 does not read \
+         them; read the volume with minikv 2.0.2",
+        path.display(),
+        offset
+    ))
 }
 
 /// Segment `n` is `{n % 100}/{n / 100}/seg_{n}.blob` under `base`, with
@@ -667,22 +613,28 @@ mod tests {
     }
 
     #[test]
-    fn compressed_records_are_read_back_and_rebuilt() {
+    fn a_compressed_record_from_2x_stops_the_store_from_opening() {
         let dir = tempdir().unwrap();
         let mut store = open(&dir);
-        store.set_compression(CompressionMode::Lz4);
-        let (old, new) = (vec![b'a'; 1000], vec![b'b'; 2000]);
-        store.put("key", &old).unwrap();
-        assert_eq!(value(&store, "key").unwrap(), old);
-        store.put("key", &new).unwrap();
-        store.put("deleted", &old).unwrap();
-        store.delete("deleted").unwrap();
+        store.put("key", b"value").unwrap();
         drop(store);
+        let segment = segment_path(&dir.path().join("data"), 0);
+        let mut bytes = fs::read(&segment).unwrap();
+        bytes[0..4].copy_from_slice(&BLOB_MAGIC_COMPRESSED);
+        fs::write(&segment, bytes).unwrap();
 
-        let store = open(&dir);
-        assert_eq!(value(&store, "key").unwrap(), new);
-        assert_eq!(value(&store, "deleted"), None);
-        assert_eq!(store.index.get("key").unwrap().blake3, blake3_hash(&new));
+        let error = BlobStore::open(
+            &dir.path().join("data"),
+            &dir.path().join("wal"),
+            WalSyncPolicy::Always,
+        )
+        .err()
+        .unwrap();
+        assert!(
+            error.to_string().contains("LZ4-compressed record"),
+            "{}",
+            error
+        );
     }
 
     #[test]

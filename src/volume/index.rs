@@ -25,7 +25,7 @@ pub struct BlobLocation {
     /// [`segment`](Self::segment). A future major version will rename it.
     pub shard: u64,
     pub offset: u64,
-    /// Size of the value, before compression.
+    /// Size of the value.
     pub size: u64,
     /// BLAKE3 of the value, in hexadecimal. Empty when the index was rebuilt
     /// from a record that could not be read.
