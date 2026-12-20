@@ -1,3 +1,5 @@
+mod support;
+
 use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -30,6 +32,7 @@ struct Node {
     binary: &'static str,
     args: Vec<String>,
     http: u16,
+    env: Vec<(String, String)>,
     log: PathBuf,
     child: Mutex<Option<Child>>,
 }
@@ -53,6 +56,7 @@ impl Node {
             .args(&self.args)
             .current_dir(root)
             .env("RUST_LOG", "info")
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(log_err))
             .spawn()
@@ -76,7 +80,7 @@ impl Node {
     }
 
     fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{}", self.http, path)
+        format!("https://127.0.0.1:{}{}", self.http, path)
     }
 }
 
@@ -106,13 +110,19 @@ impl Cluster {
         ));
         fs::create_dir_all(&root).unwrap();
         eprintln!("cluster logs: {}", root.display());
+        let mut names: Vec<String> = (0..coordinator_count)
+            .map(|i| format!("coord-{}", i))
+            .collect();
+        names.extend((0..volume_count).map(|i| format!("vol-{}", i)));
+        let certs =
+            support::Certs::create(&root, &names.iter().map(String::as_str).collect::<Vec<_>>());
 
         let coordinator_ports: Vec<(u16, u16)> = (0..coordinator_count)
             .map(|_| (free_port(), free_port()))
             .collect();
         let coordinator_urls: Vec<String> = coordinator_ports
             .iter()
-            .map(|(http, _)| format!("http://127.0.0.1:{}", http))
+            .map(|(http, _)| format!("https://127.0.0.1:{}", http))
             .collect();
 
         let mut coordinators = Vec::new();
@@ -142,6 +152,7 @@ impl Cluster {
                     "3".into(),
                 ],
                 http: *http,
+                env: certs.node_env(&format!("coord-{}", i)),
                 log: PathBuf::new(),
                 child: Mutex::new(None),
             };
@@ -174,6 +185,7 @@ impl Cluster {
                     "200".into(),
                 ],
                 http,
+                env: certs.node_env(&format!("vol-{}", i)),
                 log: PathBuf::new(),
                 child: Mutex::new(None),
             };
@@ -185,10 +197,7 @@ impl Cluster {
             root,
             coordinators,
             volumes,
-            client: Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap(),
+            client: certs.client(Some(support::TOKEN)),
         }
     }
 

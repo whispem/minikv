@@ -1,4 +1,4 @@
-use crate::common::{Result, WalSyncPolicy};
+use crate::common::{NodeTls, Result, Token, WalSyncPolicy};
 use crate::volume::blob::BlobStore;
 use crate::volume::grpc::VolumeGrpcService;
 use axum::extract::State;
@@ -6,12 +6,14 @@ use axum::routing::get;
 use axum::{Json, Router};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
-use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tonic::transport::server::TcpIncoming;
+
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(2);
+const GRPC_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct VolumeServerConfig {
@@ -21,24 +23,13 @@ pub struct VolumeServerConfig {
     pub advertise_grpc: String,
     pub data_path: PathBuf,
     pub wal_path: PathBuf,
+    /// HTTPS addresses of the coordinators.
     pub coordinators: Vec<String>,
     pub heartbeat_interval: Duration,
-}
-
-impl VolumeServerConfig {
-    pub fn new(volume_id: impl Into<String>, data_path: PathBuf, wal_path: PathBuf) -> Self {
-        let grpc_addr: SocketAddr = "127.0.0.1:6001".parse().unwrap();
-        Self {
-            volume_id: volume_id.into(),
-            http_addr: "127.0.0.1:6000".parse().unwrap(),
-            grpc_addr,
-            advertise_grpc: format!("http://{}", grpc_addr),
-            data_path,
-            wal_path,
-            coordinators: vec![],
-            heartbeat_interval: Duration::from_secs(1),
-        }
-    }
+    /// Certificate, key and CA of the node.
+    pub tls: NodeTls,
+    /// Carried by the heartbeats.
+    pub token: Token,
 }
 
 pub struct VolumeServer {
@@ -76,24 +67,35 @@ impl VolumeServer {
         );
         tracing::info!("  Coordinators: {:?}", config.coordinators);
 
+        crate::common::tls::install_crypto_provider();
+        let http_tls = config.tls.http_server().await?;
+        let heartbeat_client = config.tls.https_client(HEARTBEAT_TIMEOUT)?;
+
         let grpc_listener = tokio::net::TcpListener::bind(config.grpc_addr).await?;
         let incoming = TcpIncoming::from_listener(grpc_listener, true, None)
             .map_err(|e| crate::Error::Internal(format!("gRPC listener error: {}", e)))?;
         let service = VolumeGrpcService::with_store(config.volume_id.clone(), self.store.clone());
         let grpc_server = tonic::transport::Server::builder()
+            .tls_config(config.tls.grpc_server())
+            .map_err(|e| crate::Error::InvalidConfig(format!("TLS: {}", e)))?
+            .timeout(GRPC_REQUEST_TIMEOUT)
             .add_service(service.into_server())
             .serve_with_incoming(incoming);
 
-        let http_listener = tokio::net::TcpListener::bind(config.http_addr).await?;
         let app = Router::new()
             .route("/health", get(health))
             .with_state(HttpState {
                 volume_id: config.volume_id.clone(),
                 store: self.store.clone(),
             });
-        let http_server = axum::serve(http_listener, app).into_future();
+        let http_server =
+            axum_server::bind_rustls(config.http_addr, http_tls).serve(app.into_make_service());
 
-        tokio::spawn(heartbeat_loop(config.clone(), self.store.clone()));
+        tokio::spawn(heartbeat_loop(
+            config.clone(),
+            heartbeat_client,
+            self.store.clone(),
+        ));
 
         tokio::select! {
             result = grpc_server => {
@@ -115,12 +117,13 @@ async fn health(State(state): State<HttpState>) -> Json<Value> {
     }))
 }
 
-async fn heartbeat_loop(config: VolumeServerConfig, store: Arc<Mutex<BlobStore>>) {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(2))
-        .build()
-        .unwrap_or_default();
-    let http_address = format!("http://{}", config.http_addr);
+async fn heartbeat_loop(
+    config: VolumeServerConfig,
+    client: reqwest::Client,
+    store: Arc<Mutex<BlobStore>>,
+) {
+    let http_address = format!("https://{}", config.http_addr);
+    let authorization = config.token.header_value();
     let mut reachable = vec![false; config.coordinators.len()];
     let mut ticker = tokio::time::interval(config.heartbeat_interval);
     loop {
@@ -144,6 +147,7 @@ async fn heartbeat_loop(config: VolumeServerConfig, store: Arc<Mutex<BlobStore>>
             client
                 .post(url)
                 .header("content-type", "application/json")
+                .header("authorization", &authorization)
                 .body(payload.clone())
                 .send()
         });

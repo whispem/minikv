@@ -1,4 +1,4 @@
-use crate::coordinator::raft_rpc_client::normalize_addr;
+use crate::common::tls::grpc_endpoint;
 use crate::proto::volume_internal_client::VolumeInternalClient;
 use crate::proto::*;
 use std::time::Duration;
@@ -6,7 +6,7 @@ use tonic::transport::{Channel, Endpoint};
 
 pub type ClientError = Box<dyn std::error::Error + Send + Sync>;
 
-pub const MAX_MESSAGE_SIZE: usize = 64 * 1024 * 1024;
+use crate::common::config::MAX_GRPC_MESSAGE_BYTES as MAX_MESSAGE_SIZE;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -17,7 +17,7 @@ pub struct VolumeClient {
 
 impl VolumeClient {
     fn endpoint(addr: &str) -> Result<Endpoint, ClientError> {
-        Ok(Endpoint::from_shared(normalize_addr(addr))?
+        Ok(grpc_endpoint(addr)?
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT))
     }
