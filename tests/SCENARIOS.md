@@ -13,7 +13,7 @@ It runs 3 coordinators (HTTP on 8000, 8002, 8004) and 3 volumes (HTTP on 6000, 6
 The whole distributed path replays in one command:
 
 ```bash
-make smoke
+cargo test --release --test distributed_cluster -- --nocapture
 ```
 
 ## 1. Distributed Write Path
