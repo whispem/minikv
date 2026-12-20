@@ -41,3 +41,23 @@ jobs:
 
       - name: Test
         run: cargo test --locked --release
+
+  dependencies:
+    name: Audit dependencies
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+
+      - name: Known vulnerabilities (cargo audit)
+        run: cargo audit
+
+      - name: Advisories, licenses, sources (cargo deny)
+        run: cargo deny --locked check
