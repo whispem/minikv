@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
 - The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
+- The Makefile has five targets: `check` (the checks of the CI, which now calls the same targets), `proto`, `serve`, `bench` and `clean`. `scripts/test_all.sh`, `scripts/release_ga.sh`, `scripts/restart_coord.sh` and `tests/collect_metrics.sh` are gone: they repeated the CI with other flags, or were not used.
+- The `config.toml` at the root of the repository is gone: it set nothing that minikv-coord applies. `config.toml` and `config.local.toml` are now ignored by git, and `config.toml.example` documents the format.
+- CONTRIBUTING.md: pull requests of code are not accepted; bug reports and questions are welcome.
 - Dependencies updated within their semver ranges: `cargo audit` reports no known vulnerability (32 before).
 - Each dependency in `Cargo.toml` has a one-line reason. `reqwest` builds without its default features, so minikv no longer links OpenSSL, and `config` reads only TOML.
 - The CI runs `cargo audit` and `cargo deny` (advisories, licenses, sources, configured in `deny.toml`).
