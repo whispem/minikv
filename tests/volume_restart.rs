@@ -198,7 +198,7 @@ async fn a_restarted_volume_server_keeps_only_its_live_blobs() {
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
     assert_eq!(volume_keys(&cluster, 0).await, 3);
 
