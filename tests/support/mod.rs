@@ -358,6 +358,28 @@ impl Cluster {
         }
     }
 
+    /// Waits until volume `index` answers its health check. After a
+    /// restart, the coordinator still counts it as live from its last
+    /// heartbeat, before it serves again.
+    pub async fn wait_volume_up(&self, index: usize) {
+        let url = format!("{}/health", self.volume_urls[index]);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Ok(response) = self.client.get(&url).send().await
+                && response.status().is_success()
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "volume {} not up, log:\n{}",
+                index,
+                self.volumes[index].log()
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     /// The body of `GET /admin/status`, if the coordinator answers.
     pub async fn status(&self) -> Option<Value> {
         let response = self
