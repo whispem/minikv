@@ -10,27 +10,26 @@ pub enum Command {
 
 impl Command {
     pub fn encode(&self) -> Result<Vec<u8>> {
-        bincode::serialize(self)
+        postcard::to_stdvec(self)
             .map_err(|e| crate::Error::Internal(format!("cannot encode command: {}", e)))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        bincode::deserialize(bytes)
+        postcard::from_bytes(bytes)
             .map_err(|e| crate::Error::Internal(format!("cannot decode command: {}", e)))
     }
 }
 
-pub fn apply(store: &MetadataStore, data: &[u8]) {
+/// Applies a committed entry to the metadata store. An error stops the Raft
+/// node: skipping the entry would leave this coordinator's metadata different
+/// from the others'.
+pub fn apply(store: &MetadataStore, data: &[u8]) -> Result<()> {
     if data.is_empty() {
-        return;
+        return Ok(());
     }
-    let result = match Command::decode(data) {
-        Ok(Command::PutKey(meta)) => store.put_key(&meta),
-        Ok(Command::DeleteKey(key)) => store.delete_key(&key),
-        Err(e) => Err(e),
-    };
-    if let Err(e) = result {
-        tracing::error!("Cannot apply raft entry to the metadata store: {}", e);
+    match Command::decode(data)? {
+        Command::PutKey(meta) => store.put_key(&meta),
+        Command::DeleteKey(key) => store.delete_key(&key),
     }
 }
 
@@ -54,11 +53,11 @@ mod tests {
             updated_at: 1,
             state: KeyState::Active,
         };
-        apply(&store, &Command::PutKey(meta).encode().unwrap());
+        apply(&store, &Command::PutKey(meta).encode().unwrap()).unwrap();
         let stored = store.get_key("photos/cat.png").unwrap().unwrap();
         assert_eq!(stored.replicas.len(), 2);
 
-        apply(&store, &[]);
+        apply(&store, &[]).unwrap();
         assert!(store.get_key("photos/cat.png").unwrap().is_some());
 
         apply(
@@ -66,7 +65,9 @@ mod tests {
             &Command::DeleteKey("photos/cat.png".to_string())
                 .encode()
                 .unwrap(),
-        );
+        )
+        .unwrap();
+        assert!(apply(&store, b"not a command").is_err());
         assert!(store.get_key("photos/cat.png").unwrap().is_none());
     }
 }

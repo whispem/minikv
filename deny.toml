@@ -2,10 +2,7 @@
 all-features = true
 
 [advisories]
-ignore = [
-    # bincode encodes the Raft log; it is replaced before 3.0.0, which changes that format.
-    { id = "RUSTSEC-2025-0141", reason = "replaced by postcard before 3.0.0" },
-]
+ignore = []
 
 [licenses]
 allow = [

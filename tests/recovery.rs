@@ -10,15 +10,13 @@ fn test_recovery_after_crash() {
     let wal_path = dir.path().join("wal");
 
     {
-        let mut store =
-            BlobStore::open(&data_path, &wal_path, minikv::common::WalSyncPolicy::Always).unwrap();
+        let mut store = BlobStore::open(&data_path, &wal_path).unwrap();
         store.put("key_crash", b"value_crash").unwrap();
         store.save_snapshot().unwrap();
     }
 
     {
-        let store =
-            BlobStore::open(&data_path, &wal_path, minikv::common::WalSyncPolicy::Always).unwrap();
+        let store = BlobStore::open(&data_path, &wal_path).unwrap();
         assert_eq!(store.get("key_crash").unwrap().unwrap(), b"value_crash");
     }
 }

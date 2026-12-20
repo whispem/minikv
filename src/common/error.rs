@@ -98,9 +98,9 @@ impl Error {
             Error::NotFound(_) => tonic::Status::new(Code::NotFound, self.to_string()),
             Error::NotLeader(leader) => {
                 let mut status = tonic::Status::new(Code::FailedPrecondition, self.to_string());
-                status
-                    .metadata_mut()
-                    .insert("leader", leader.parse().unwrap());
+                if let Ok(value) = leader.parse() {
+                    status.metadata_mut().insert("leader", value);
+                }
                 status
             }
             Error::InvalidConfig(_) | Error::InsufficientReplicas { .. } => {

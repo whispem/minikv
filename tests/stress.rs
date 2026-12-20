@@ -7,8 +7,7 @@ fn stress_write_read() {
     let dir = TempDir::new().unwrap();
     let data_path = dir.path().join("data");
     let wal_path = dir.path().join("wal");
-    let mut store =
-        BlobStore::open(&data_path, &wal_path, minikv::common::WalSyncPolicy::Never).unwrap();
+    let mut store = BlobStore::open(&data_path, &wal_path).unwrap();
 
     let n = 1_000;
     let start = Instant::now();

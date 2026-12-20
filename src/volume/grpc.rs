@@ -1,4 +1,5 @@
 use crate::common::blake3_hash;
+use crate::common::sync::lock;
 use crate::proto::volume_internal_server::{VolumeInternal, VolumeInternalServer};
 use crate::proto::*;
 use crate::volume::blob::BlobStore;
@@ -47,7 +48,7 @@ impl VolumeGrpcService {
     }
 
     pub fn staged_uploads(&self) -> usize {
-        self.staged.lock().unwrap().len()
+        lock(&self.staged).len()
     }
 }
 
@@ -78,7 +79,7 @@ impl VolumeInternal for VolumeGrpcService {
             return refuse("checksum mismatch");
         }
 
-        let mut staged = self.staged.lock().unwrap();
+        let mut staged = lock(&self.staged);
         staged.retain(|_, upload| upload.created.elapsed() < STAGING_TTL);
         staged.insert(
             inner.upload_id,
@@ -100,7 +101,7 @@ impl VolumeInternal for VolumeGrpcService {
     ) -> Result<Response<CommitResponse>, Status> {
         let inner = req.into_inner();
         let upload = {
-            let mut staged = self.staged.lock().unwrap();
+            let mut staged = lock(&self.staged);
             match staged.get(&inner.upload_id).map(|u| u.key == inner.key) {
                 Some(false) => {
                     return Ok(Response::new(CommitResponse {
@@ -120,11 +121,10 @@ impl VolumeInternal for VolumeGrpcService {
         };
 
         let store = self.store.clone();
-        let written = tokio::task::spawn_blocking(move || {
-            store.lock().unwrap().put(&upload.key, &upload.data)
-        })
-        .await
-        .map_err(internal)?;
+        let written =
+            tokio::task::spawn_blocking(move || lock(&store).put(&upload.key, &upload.data))
+                .await
+                .map_err(internal)?;
         Ok(Response::new(match written {
             Ok(()) => CommitResponse {
                 ok: true,
@@ -139,14 +139,14 @@ impl VolumeInternal for VolumeGrpcService {
 
     async fn abort(&self, req: Request<AbortRequest>) -> Result<Response<AbortResponse>, Status> {
         let inner = req.into_inner();
-        self.staged.lock().unwrap().remove(&inner.upload_id);
+        lock(&self.staged).remove(&inner.upload_id);
         Ok(Response::new(AbortResponse { ok: true }))
     }
 
     async fn pull(&self, req: Request<PullRequest>) -> Result<Response<Self::PullStream>, Status> {
         let key = req.into_inner().key;
         let store = self.store.clone();
-        let value = tokio::task::spawn_blocking(move || store.lock().unwrap().get(&key))
+        let value = tokio::task::spawn_blocking(move || lock(&store).get(&key))
             .await
             .map_err(internal)?
             .map_err(internal)?;
@@ -172,7 +172,7 @@ impl VolumeInternal for VolumeGrpcService {
     ) -> Result<Response<DeleteResponse>, Status> {
         let key = req.into_inner().key;
         let store = self.store.clone();
-        let deleted = tokio::task::spawn_blocking(move || store.lock().unwrap().delete(&key))
+        let deleted = tokio::task::spawn_blocking(move || lock(&store).delete(&key))
             .await
             .map_err(internal)?;
         Ok(Response::new(match deleted {
@@ -188,7 +188,7 @@ impl VolumeInternal for VolumeGrpcService {
     }
 
     async fn ping(&self, _req: Request<PingRequest>) -> Result<Response<PingResponse>, Status> {
-        let stats = self.store.lock().unwrap().stats();
+        let stats = lock(&self.store).stats();
         Ok(Response::new(PingResponse {
             volume_id: self.volume_id.clone(),
             uptime_secs: self.started.elapsed().as_secs(),
@@ -203,12 +203,10 @@ impl VolumeInternal for VolumeGrpcService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::WalSyncPolicy;
     use tempfile::tempdir;
 
     fn service(dir: &std::path::Path) -> VolumeGrpcService {
-        let store =
-            BlobStore::open(&dir.join("data"), &dir.join("wal"), WalSyncPolicy::Never).unwrap();
+        let store = BlobStore::open(&dir.join("data"), &dir.join("wal")).unwrap();
         VolumeGrpcService::with_store("vol-test".to_string(), Arc::new(Mutex::new(store)))
     }
 

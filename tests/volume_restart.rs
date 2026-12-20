@@ -4,7 +4,6 @@
 
 mod support;
 
-use minikv::common::WalSyncPolicy;
 use minikv::volume::blob::BlobStore;
 use reqwest::StatusCode;
 use std::fs::{self, OpenOptions};
@@ -29,7 +28,7 @@ fn paths() -> Paths {
 }
 
 fn open(paths: &Paths) -> BlobStore {
-    BlobStore::open(&paths.data, &paths.wal, WalSyncPolicy::Always).unwrap()
+    BlobStore::open(&paths.data, &paths.wal).unwrap()
 }
 
 fn value(store: &BlobStore, key: &str) -> Option<Vec<u8>> {

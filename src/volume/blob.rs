@@ -18,7 +18,7 @@
 //!
 //! There is no compaction: the segments and the WAL only grow.
 
-use crate::common::{Result, WalSyncPolicy, blake3_hash};
+use crate::common::{Result, blake3_hash};
 use crate::volume::index::{BlobLocation, Index};
 use crate::volume::wal::{Wal, WalEntry, WalOp};
 use bloomfilter::Bloom;
@@ -54,7 +54,6 @@ pub struct BlobStore {
     wal: Wal,
     current_segment: u64,
     current_offset: u64,
-    sync_policy: WalSyncPolicy,
 }
 
 /// A record found while scanning the segments.
@@ -90,14 +89,14 @@ impl BlobStore {
     ///
     /// An index snapshot, if one exists, only brings back the expiry of the
     /// keys whose record has not changed since it was saved.
-    pub fn open(data_path: &Path, wal_path: &Path, sync_policy: WalSyncPolicy) -> Result<Self> {
+    pub fn open(data_path: &Path, wal_path: &Path) -> Result<Self> {
         fs::create_dir_all(data_path)?;
         fs::create_dir_all(wal_path)?;
 
         let (mut records, (current_segment, current_offset)) = Self::scan_segments(data_path)?;
 
         let wal_file = wal_path.join("wal.log");
-        let wal = Wal::open(&wal_file, sync_policy)?;
+        let wal = Wal::open(&wal_file)?;
 
         // The state of every key the WAL mentions: `None` once deleted.
         let mut state: HashMap<String, Option<BlobLocation>> = HashMap::new();
@@ -189,7 +188,8 @@ impl BlobStore {
         }
 
         let mut index = Index::new();
-        let mut bloom = Bloom::new_for_fp_rate(100_000, 0.01).unwrap();
+        let mut bloom = Bloom::new_for_fp_rate(100_000, 0.01)
+            .map_err(|e| crate::Error::Internal(format!("bloom filter: {}", e)))?;
         for (key, location) in state {
             if let Some(location) = location {
                 bloom.set(&bloom_key(&key));
@@ -205,7 +205,6 @@ impl BlobStore {
             wal,
             current_segment,
             current_offset,
-            sync_policy,
         })
     }
 
@@ -216,10 +215,7 @@ impl BlobStore {
         let mut location = self.write_blob(key, value)?;
 
         if let Some(ttl) = ttl_ms {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as u64;
+            let now = crate::common::utils::timestamp_now_millis();
             location.expires_at = Some(now + ttl);
         }
 
@@ -275,10 +271,7 @@ impl BlobStore {
         if let Some(loc) = self.index.get(key)
             && let Some(expires_at) = loc.expires_at
         {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as u64;
+            let now = crate::common::utils::timestamp_now_millis();
             if now < expires_at {
                 return Some(expires_at - now);
             }
@@ -331,6 +324,7 @@ impl BlobStore {
         value: &[u8],
     ) -> Result<(BlobLocation, u64)> {
         let segment_file = segment_path(base_path, segment);
+        let created = !segment_file.exists();
         if let Some(segment_dir) = segment_file.parent() {
             fs::create_dir_all(segment_dir)?;
         }
@@ -356,8 +350,18 @@ impl BlobStore {
         writer.write_all(&checksum.to_le_bytes())?;
         writer.flush()?;
 
-        if self.sync_policy == WalSyncPolicy::Always {
-            file.sync_all()?;
+        file.sync_all()?;
+        if created {
+            // The new file, and the directories made for it, must survive a
+            // crash along with the record.
+            let mut dir = segment_file.parent();
+            while let Some(path) = dir {
+                File::open(path)?.sync_all()?;
+                if path == base_path {
+                    break;
+                }
+                dir = path.parent();
+            }
         }
 
         let bytes_written = HEADER_LEN + key.len() as u64 + write_value.len() as u64 + CHECKSUM_LEN;
@@ -499,16 +503,22 @@ impl BlobStore {
             }
             let mut header = [0u8; HEADER_LEN as usize];
             reader.read_exact(&mut header)?;
-            let magic: [u8; 4] = header[0..4].try_into().unwrap();
+            let magic = [header[0], header[1], header[2], header[3]];
             if magic == BLOB_MAGIC_COMPRESSED {
                 return Err(compressed_record(path, offset));
             }
             if magic != BLOB_MAGIC {
                 return Ok(SegmentEnd::Damaged(offset));
             }
-            let key_len = u32::from_le_bytes(header[4..8].try_into().unwrap()) as u64;
-            let stored_len = u64::from_le_bytes(header[8..16].try_into().unwrap());
-            let original_len = u64::from_le_bytes(header[16..24].try_into().unwrap());
+            let key_len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as u64;
+            let stored_len = u64::from_le_bytes([
+                header[8], header[9], header[10], header[11], header[12], header[13], header[14],
+                header[15],
+            ]);
+            let original_len = u64::from_le_bytes([
+                header[16], header[17], header[18], header[19], header[20], header[21], header[22],
+                header[23],
+            ]);
 
             let end = HEADER_LEN
                 .checked_add(key_len)
@@ -585,12 +595,7 @@ mod tests {
     use tempfile::{TempDir, tempdir};
 
     fn open(dir: &TempDir) -> BlobStore {
-        BlobStore::open(
-            &dir.path().join("data"),
-            &dir.path().join("wal"),
-            WalSyncPolicy::Always,
-        )
-        .unwrap()
+        BlobStore::open(&dir.path().join("data"), &dir.path().join("wal")).unwrap()
     }
 
     fn value(store: &BlobStore, key: &str) -> Option<Vec<u8>> {
@@ -623,13 +628,9 @@ mod tests {
         bytes[0..4].copy_from_slice(&BLOB_MAGIC_COMPRESSED);
         fs::write(&segment, bytes).unwrap();
 
-        let error = BlobStore::open(
-            &dir.path().join("data"),
-            &dir.path().join("wal"),
-            WalSyncPolicy::Always,
-        )
-        .err()
-        .unwrap();
+        let error = BlobStore::open(&dir.path().join("data"), &dir.path().join("wal"))
+            .err()
+            .unwrap();
         assert!(
             error.to_string().contains("LZ4-compressed record"),
             "{}",

@@ -1,4 +1,5 @@
-use crate::common::{NodeTls, Result, Token, WalSyncPolicy};
+use crate::common::sync::lock;
+use crate::common::{NodeTls, Result, Token};
 use crate::volume::blob::BlobStore;
 use crate::volume::grpc::VolumeGrpcService;
 use axum::extract::State;
@@ -45,7 +46,7 @@ struct HttpState {
 
 impl VolumeServer {
     pub fn open(config: VolumeServerConfig) -> Result<Self> {
-        let store = BlobStore::open(&config.data_path, &config.wal_path, WalSyncPolicy::Always)?;
+        let store = BlobStore::open(&config.data_path, &config.wal_path)?;
         Ok(Self {
             config,
             store: Arc::new(Mutex::new(store)),
@@ -108,7 +109,7 @@ impl VolumeServer {
 }
 
 async fn health(State(state): State<HttpState>) -> Json<Value> {
-    let stats = state.store.lock().unwrap().stats();
+    let stats = lock(&state.store).stats();
     Json(json!({
         "status": "ok",
         "volume_id": state.volume_id,
@@ -128,7 +129,7 @@ async fn heartbeat_loop(
     let mut ticker = tokio::time::interval(config.heartbeat_interval);
     loop {
         ticker.tick().await;
-        let stats = store.lock().unwrap().stats();
+        let stats = lock(&store).stats();
         let payload = json!({
             "volume_id": config.volume_id,
             "grpc_address": config.advertise_grpc,
