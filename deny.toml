@@ -1,0 +1,31 @@
+[graph]
+all-features = true
+
+[advisories]
+ignore = [
+    # bincode encodes the Raft log; it is replaced before 3.0.0, which changes that format.
+    { id = "RUSTSEC-2025-0141", reason = "replaced by postcard before 3.0.0" },
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "Unicode-3.0",
+    "Unlicense",
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
