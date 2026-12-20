@@ -1,10 +1,9 @@
-.PHONY: help check fmt-check clippy doc-check test proto serve bench clean
+.PHONY: help check fmt-check clippy doc-check test proto serve clean
 
 help:
 	@echo "make check   - the checks of the CI: fmt-check, clippy, doc-check, test"
 	@echo "make proto   - regenerate src/generated/minikv.rs from proto/kv.proto"
 	@echo "make serve   - start a local cluster: 3 coordinators, 3 volumes"
-	@echo "make bench   - run the benchmark scenarios"
 	@echo "make clean   - delete the build artifacts and the local cluster data"
 
 check: fmt-check clippy doc-check test
@@ -26,9 +25,6 @@ proto:
 
 serve:
 	bash ./scripts/serve.sh 3 3
-
-bench:
-	bash ./bench/run_all.sh
 
 clean:
 	cargo clean

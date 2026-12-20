@@ -1,87 +1,63 @@
 #!/usr/bin/env bash
-# Convenience script to start a local minikv cluster
+# Starts a local cluster in ./data: certificates, a token, coordinators and
+# volumes. Ctrl+C stops it.
 
 set -euo pipefail
 
 NUM_COORDS="${1:-3}"
 NUM_VOLUMES="${2:-3}"
+BIN=./target/release/minikv
 
-echo "Starting minikv cluster"
-echo "  Coordinators: ${NUM_COORDS}"
-echo "  Volumes: ${NUM_VOLUMES}"
-echo ""
+cargo build --release --locked --bin minikv
 
-# Build first
-echo "Building..."
-cargo build --release
+mkdir -p data
+NAMES=()
+for i in $(seq 1 "${NUM_COORDS}"); do NAMES+=("coord-$i"); done
+for i in $(seq 1 "${NUM_VOLUMES}"); do NAMES+=("vol-$i"); done
+"${BIN}" certs --out ./data/certs "${NAMES[@]}" > /dev/null
 
-# Create data directories
-mkdir -p data/coord{1..${NUM_COORDS}}
-mkdir -p data/vol{1..${NUM_VOLUMES}}-{data,wal}
+if [ ! -f ./data/token ]; then
+    (umask 077 && od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > ./data/token)
+fi
+export MINIKV_TOKEN="$(cat ./data/token)"
+export MINIKV_TLS_CA=./data/certs/ca.pem
 
-# Start coordinators
-echo "Starting coordinators..."
-for i in $(seq 1 ${NUM_COORDS}); do
-    COORD_HTTP=$((8000 + (i-1)*2))
-    COORD_GRPC=$((8001 + (i-1)*2))
-    
-    # Build peers
-    PEERS=""
-    for j in $(seq 1 ${NUM_COORDS}); do
-        if [ $j -ne $i ]; then
-            PEER_GRPC=$((8001 + (j-1)*2))
-            if [ -z "$PEERS" ]; then
-                PEERS="127.0.0.1:$PEER_GRPC"
-            else
-                PEERS="$PEERS,127.0.0.1:$PEER_GRPC"
-            fi
-        fi
-    done
-    
-    ./target/release/minikv coordinator \
-        --id "coord-$i" \
-        --bind "127.0.0.1:${COORD_HTTP}" \
-        --grpc "127.0.0.1:${COORD_GRPC}" \
-        --db "./data/coord${i}" \
-        --peers "$PEERS" \
-        --replicas 3 \
-        > "./data/coord${i}.log" 2>&1 &
-    
-    echo "  [OK] Coordinator $i: http://127.0.0.1:${COORD_HTTP}"
-done
-
-sleep 2
+trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 
 COORDINATORS=""
-for i in $(seq 1 ${NUM_COORDS}); do
-    COORDINATORS="${COORDINATORS:+$COORDINATORS,}http://127.0.0.1:$((8000 + (i-1)*2))"
+for i in $(seq 1 "${NUM_COORDS}"); do
+    HTTP=$((8000 + (i - 1) * 2))
+    GRPC=$((8001 + (i - 1) * 2))
+    COORDINATORS="${COORDINATORS:+$COORDINATORS,}127.0.0.1:${HTTP}"
+    PEERS=""
+    for j in $(seq 1 "${NUM_COORDS}"); do
+        if [ "$j" -ne "$i" ]; then
+            PEERS="${PEERS:+$PEERS,}127.0.0.1:$((8001 + (j - 1) * 2))"
+        fi
+    done
+    MINIKV_TLS_CERT="./data/certs/coord-$i.pem" MINIKV_TLS_KEY="./data/certs/coord-$i-key.pem" \
+        "${BIN}" coordinator --id "coord-$i" \
+        --bind "127.0.0.1:${HTTP}" --grpc "127.0.0.1:${GRPC}" \
+        --db "./data/coord$i" --peers "${PEERS}" --replicas 3 \
+        > "./data/coord$i.log" 2>&1 &
+    echo "coordinator $i: https://127.0.0.1:${HTTP}"
 done
 
-# Start volumes
-echo "Starting volumes..."
-for i in $(seq 1 ${NUM_VOLUMES}); do
-    VOL_HTTP=$((6000 + (i-1)*2))
-    VOL_GRPC=$((6001 + (i-1)*2))
-
-    ./target/release/minikv volume \
-        --id "vol-$i" \
-        --bind "127.0.0.1:${VOL_HTTP}" \
-        --grpc "127.0.0.1:${VOL_GRPC}" \
-        --data "./data/vol${i}-data" \
-        --wal "./data/vol${i}-wal" \
+for i in $(seq 1 "${NUM_VOLUMES}"); do
+    HTTP=$((6000 + (i - 1) * 2))
+    GRPC=$((6001 + (i - 1) * 2))
+    MINIKV_TLS_CERT="./data/certs/vol-$i.pem" MINIKV_TLS_KEY="./data/certs/vol-$i-key.pem" \
+        "${BIN}" volume --id "vol-$i" \
+        --bind "127.0.0.1:${HTTP}" --grpc "127.0.0.1:${GRPC}" \
+        --data "./data/vol$i-data" --wal "./data/vol$i-wal" \
         --coordinators "${COORDINATORS}" \
-        > "./data/vol${i}.log" 2>&1 &
-    
-    echo "  [OK] Volume $i: http://127.0.0.1:${VOL_HTTP}"
+        > "./data/vol$i.log" 2>&1 &
+    echo "volume $i: https://127.0.0.1:${HTTP}"
 done
 
 echo ""
-echo "Cluster started!"
-echo ""
-echo "Coordinator: http://127.0.0.1:8000"
 echo "Logs: ./data/*.log"
-echo ""
-echo "Press Ctrl+C to stop all processes"
-
-# Wait and cleanup on exit
+echo "Client settings:"
+echo "  export MINIKV_TLS_CA=./data/certs/ca.pem MINIKV_TOKEN=\$(cat ./data/token)"
+echo "Ctrl+C stops the cluster."
 wait
