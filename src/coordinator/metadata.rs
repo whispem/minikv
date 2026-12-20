@@ -6,21 +6,6 @@
 //! with bincode, which is positional: a field cannot be removed without making
 //! the existing data unreadable.
 
-use once_cell::sync::OnceCell;
-use std::sync::Arc;
-static GLOBAL_STORE: OnceCell<Arc<MetadataStore>> = OnceCell::new();
-
-pub fn init_global_store(store: MetadataStore) {
-    let _ = GLOBAL_STORE.set(Arc::new(store));
-}
-
-pub fn get_global_store() -> Arc<MetadataStore> {
-    GLOBAL_STORE
-        .get()
-        .expect("Global MetadataStore not initialized")
-        .clone()
-}
-
 use crate::common::{NodeState, Result};
 use rocksdb::{DB, Options};
 use serde::{Deserialize, Serialize};

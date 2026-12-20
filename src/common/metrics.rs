@@ -337,8 +337,8 @@ impl Default for MetricsRegistry {
     }
 }
 
-pub static METRICS: once_cell::sync::Lazy<MetricsRegistry> =
-    once_cell::sync::Lazy::new(MetricsRegistry::new);
+pub static METRICS: std::sync::LazyLock<MetricsRegistry> =
+    std::sync::LazyLock::new(MetricsRegistry::new);
 
 #[cfg(test)]
 mod tests {

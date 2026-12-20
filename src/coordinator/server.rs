@@ -31,7 +31,7 @@ impl Coordinator {
         let metadata = Arc::new(MetadataStore::open(&self.config.db_path)?);
 
         // Starts the clock of `minikv_uptime_seconds`.
-        once_cell::sync::Lazy::force(&crate::common::METRICS);
+        std::sync::LazyLock::force(&crate::common::METRICS);
 
         let placement = Arc::new(Mutex::new(PlacementManager::new(self.config.replicas)));
 

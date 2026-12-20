@@ -5,7 +5,6 @@ use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use uuid::Uuid;
 
 fn get_free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
@@ -136,7 +135,7 @@ async fn test_s3_404() {
         eprintln!("Skipping test_s3_404: required binaries not available");
         return;
     }
-    let test_id = Uuid::new_v4().to_string();
+    let test_id = format!("{:032x}", rand::random::<u128>());
     let coord_http = get_free_port();
     let coord_grpc = get_free_port();
     let vol_http = get_free_port();
@@ -168,7 +167,7 @@ async fn test_s3_overwrite() {
         eprintln!("Skipping test_s3_overwrite: required binaries not available");
         return;
     }
-    let test_id = Uuid::new_v4().to_string();
+    let test_id = format!("{:032x}", rand::random::<u128>());
     let coord_http = get_free_port();
     let coord_grpc = get_free_port();
     let vol_http = get_free_port();
@@ -209,7 +208,7 @@ async fn test_s3_multiple_objects() {
         eprintln!("Skipping test_s3_multiple_objects: required binaries not available");
         return;
     }
-    let test_id = Uuid::new_v4().to_string();
+    let test_id = format!("{:032x}", rand::random::<u128>());
     let coord_http = get_free_port();
     let coord_grpc = get_free_port();
     let vol_http = get_free_port();

@@ -256,7 +256,7 @@ impl ObjectStore {
             );
         }
 
-        let upload_id = uuid::Uuid::new_v4().simple().to_string();
+        let upload_id = format!("{:032x}", rand::random::<u128>());
         let blob_id = format!("{}#{}", key, upload_id);
         let checksum = blake3_hash(&data);
         let size = data.len() as u64;
