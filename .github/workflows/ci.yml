@@ -25,22 +25,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler librocksdb-dev
 
+      # The same targets as `make check`, one step each.
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: make fmt-check
 
       - name: Lint (clippy)
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: make clippy
 
       - name: Docs
-        run: cargo doc --locked --no-deps --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings
-
-      - name: Build
-        run: cargo build --locked --release
+        run: make doc-check
 
       - name: Test
-        run: cargo test --locked --release
+        run: make test
 
   dependencies:
     name: Audit dependencies
