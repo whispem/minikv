@@ -139,6 +139,15 @@ minikv reads no configuration file. Every option can also come from the `MINIKV_
 - A body over `--max-value-bytes` (64 MiB by default, and at most) gets `413`. A request gets `503` after 30 seconds, or at once when the coordinator already serves 1024 requests; a write that times out may still be applied.
 - `minikv certs` creates the CA and the node certificates (see `certs/README.md`). The certificates can also come from another CA, as long as each one names the host the other nodes use and allows both TLS server and client use.
 
+### Durability
+
+- A write is acknowledged after the Raft entry that records it is fsynced on a majority of coordinators, and the value is fsynced in the segment and the WAL of its volumes.
+- The Raft log, the Raft state, the WAL and the segments carry a CRC32 on every record; the values carry a BLAKE3 hash, checked on every read.
+- After a crash, a record cut short at the end of a file is dropped. Any other unreadable record stops the node at startup, with the file and the offset in the error, rather than dropping data that may have been acknowledged.
+- A coordinator that cannot write its log or apply a committed entry stops, and restarts from what is on disk.
+- `tests/crash.rs` kills a coordinator, then a volume, with SIGKILL while clients write, three times each, and checks that every acknowledged write reads back.
+- minikv 3.0.0 does not read the Raft and metadata files of minikv 2.x, which used bincode: a 2.x coordinator directory is refused with an error that says so.
+
 ## Core Features
 
 Distribution and consistency:
