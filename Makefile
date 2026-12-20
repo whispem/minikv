@@ -1,7 +1,8 @@
-.PHONY: help check fmt-check clippy doc-check test proto serve clean
+.PHONY: help check fmt-check clippy doc-check test fuzz proto serve clean
 
 help:
 	@echo "make check   - the checks of the CI: fmt-check, clippy, doc-check, test"
+	@echo "make fuzz    - run each fuzz target for FUZZ_TIME seconds (60), with nightly Rust"
 	@echo "make proto   - regenerate src/generated/minikv.rs from proto/kv.proto"
 	@echo "make serve   - start a local cluster: 3 coordinators, 3 volumes"
 	@echo "make clean   - delete the build artifacts and the local cluster data"
@@ -10,6 +11,7 @@ check: fmt-check clippy doc-check test
 
 fmt-check:
 	cargo fmt --all -- --check
+	cargo fmt --manifest-path fuzz/Cargo.toml -- --check
 
 clippy:
 	cargo clippy --locked --all-targets --all-features -- -D warnings
@@ -19,6 +21,14 @@ doc-check:
 
 test:
 	cargo test --locked --release
+
+FUZZ_TIME ?= 60
+FUZZ_TARGETS = raft_storage raft_command wal volume_store client_input
+
+fuzz:
+	for target in $(FUZZ_TARGETS); do \
+		cargo +nightly fuzz run --debug-assertions $$target -- -max_total_time=$(FUZZ_TIME) || exit 1; \
+	done
 
 proto:
 	MINIKV_UPDATE_PROTO=1 cargo test --locked --test generated_proto

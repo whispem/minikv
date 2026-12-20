@@ -38,6 +38,31 @@ jobs:
       - name: Test
         run: make test
 
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # cargo fuzz needs nightly for its sanitizer and coverage flags.
+      - name: Install Rust nightly
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --locked
+
+      - name: Fuzz each target for 60 seconds
+        env:
+          TMPDIR: /dev/shm
+        run: make fuzz
+
+      - name: Keep the inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+
   dependencies:
     name: Audit dependencies
     runs-on: ubuntu-26.04
