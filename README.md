@@ -136,7 +136,7 @@ minikv reads no configuration file. Every option can also come from the `MINIKV_
 - Between the nodes, gRPC uses mutual TLS: each node presents a certificate signed by the cluster CA and checks the certificate of the other. A node without one is refused.
 - The HTTP API is served over TLS only. Every request but `/health/live` and `/health/ready` carries the token, `Authorization: Bearer <token>`; without it, the answer is `401`. The volumes send it with their heartbeats.
 - A node does not start without its certificate, key, CA and a token of at least 16 characters.
-- A body over `--max-value-bytes` (64 MiB by default, and at most) gets `413`. A request gets `503` after 30 seconds, or at once when the coordinator already serves 1024 requests; a write that times out may still be applied.
+- A key must be 1 to 1024 bytes long, without control characters; any other gets `400`. A body over `--max-value-bytes` (64 MiB by default, and at most) gets `413`. A request gets `503` after 30 seconds, or at once when the coordinator already serves 1024 requests; a write that times out may still be applied.
 - `minikv certs` creates the CA and the node certificates (see `certs/README.md`). The certificates can also come from another CA, as long as each one names the host the other nodes use and allows both TLS server and client use.
 
 ### Durability
@@ -226,6 +226,8 @@ Future:
 
 `make check` runs the checks of the CI: formatting, clippy, rustdoc and the tests, with `--locked`.
 
+`make fuzz` runs each fuzz target of `fuzz/` for 60 seconds (`FUZZ_TIME=300 make fuzz` for longer). It needs nightly Rust and `cargo install cargo-fuzz`; the CI runs it on every push. The targets open Raft logs, Raft state files, WALs and volume segments damaged in arbitrary ways, apply arbitrary Raft entries, and check client keys and tokens. Nothing may panic, and data that reads back must be data that was written.
+
 End-to-end cluster test (3 coordinators, 3 volumes, leader failover):
 
 ```bash
@@ -240,6 +242,7 @@ src/
   common/       # config, errors, hashing, metrics, Raft messages
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs
+fuzz/           # cargo-fuzz targets
 docs/           # runbooks and release engineering docs
 ```
 

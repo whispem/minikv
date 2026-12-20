@@ -11,11 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `fuzz/`: five cargo-fuzz targets, `raft_storage`, `raft_command`, `wal`, `volume_store` and `client_input`, and `make fuzz`, which runs each for 60 seconds. The CI runs them on every push, with nightly Rust.
 - `tests/crash.rs`: a coordinator, then a volume, is killed with SIGKILL three times while clients write; every acknowledged write must read back, and an unanswered one must read back whole or not at all.
 - `minikv certs` creates a certificate authority and a certificate for each node; run again with the same directory, it signs new certificates with the existing CA.
 
 ### Changed
 
+- **BREAKING:** a key must be 1 to 1024 bytes long, without control characters (for S3, the bucket, `/` and the key together); any other gets `400`. Before, keys had no limit.
 - **BREAKING:** the Raft log, the Raft state and the metadata are encoded with postcard instead of bincode, which is no longer maintained (RUSTSEC-2025-0141). The Raft files start with a magic number and a format version, the Raft state carries a CRC32, and the metadata store records its version. A coordinator directory written by 2.x is refused at startup, with an error that says so.
 - A record of the Raft log or of the WAL that is unreadable before the end of the file stops the node at startup, with the file and the offset in the error. Before, the rest of the file was dropped without notice, with the entries that a majority may have acknowledged. A record cut short at the end of the file, or followed only by zeros, is still dropped as a write that a crash interrupted.
 - A coordinator that cannot write its Raft log or state, or apply a committed entry, stops: it refuses votes, appends and writes, and `minikv coordinator` exits with the reason. Before, an entry that failed to apply was skipped, and the metadata of that coordinator differed from the others'.
@@ -42,10 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A volume restarted after a crash in the middle of a WAL write appended its next entries after the cut one, and the restart after that did not replay them: a key deleted in between came back. The WAL is now truncated before the cut entry when it opens.
 - The directories of a new segment file are fsynced with it, so that a crash cannot lose the file.
 - A `NotLeader` error with a leader id that is not a valid gRPC header value no longer panics.
-- `parse_duration` no longer panics when the last character takes more than one byte.
+- The WAL refuses a key over 64 KiB, or a value over 64 MiB, instead of writing an entry that it then refused to read back: such an entry stopped the volume from starting.
+- A WAL entry with the largest sequence number no longer makes the volume panic when it opens the WAL.
 
 ### Removed
 
+- **BREAKING (library):** `encode_key`, `decode_key`, `format_bytes`, `parse_duration`, `retry_with_backoff`, `generate_upload_id` and `Error::is_retryable`; nothing in minikv called them. The `percent-encoding` dependency goes with them.
 - **BREAKING (library):** `WalSyncPolicy`: volumes always fsync. `BlobStore::open` and `Wal::open` no longer take a sync policy.
 - **BREAKING (library):** the `shards` field of `VolumeMetadata`, which nothing filled. `state::apply` and the apply function of `RaftNode` return a `Result`.
 - `scripts/benchmark.sh`, `bench/` and `make bench`: their k6 scenarios sent plain HTTP without a token. Measured benchmarks are planned before 3.0.0.
