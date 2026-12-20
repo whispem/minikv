@@ -112,6 +112,7 @@ I had no formal tech background, but I wanted to understand how systems worked a
 - Automatic failover: the remaining coordinators elect a new leader within about a second
 - Volume servers that register themselves through heartbeats
 - One `minikv` binary for the coordinators, the volumes and the client, configured by options or `MINIKV_*` variables
+- Mutual TLS between the nodes, HTTPS towards the clients, and a token on every HTTP route but the health checks
 - Admin status endpoint (`/admin/status`): role, term, leader, commit index, volumes
 - S3-compatible API (PUT/GET/DELETE)
 
@@ -136,7 +137,6 @@ I had no formal tech background, but I wanted to understand how systems worked a
 **Infrastructure and Operations:**
 - Docker Compose setup for dev/test
 - GitHub Actions for CI/CD
-- k6 benchmarks for real scenarios
 - Prometheus metrics endpoint (`/metrics`)
 
 **Testing and Quality:**

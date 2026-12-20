@@ -95,21 +95,21 @@ cd minikv
 make serve
 ```
 
-Basic checks:
+`make serve` writes the certificates to `./data/certs` and a random token to `./data/token`. Every node serves HTTPS only, and every request but the health checks carries the token:
 
 ```bash
-curl -s http://127.0.0.1:8000/health/live
-curl -s http://127.0.0.1:8000/health/ready
-curl -s http://127.0.0.1:8000/metrics
-curl -s http://127.0.0.1:8000/admin/status
+export MINIKV_TLS_CA=./data/certs/ca.pem MINIKV_TOKEN=$(cat ./data/token)
+curl --cacert "$MINIKV_TLS_CA" https://127.0.0.1:8000/health/ready
+curl --cacert "$MINIKV_TLS_CA" -H "Authorization: Bearer $MINIKV_TOKEN" https://127.0.0.1:8000/admin/status
 ```
 
 Store an object, then read it from the other coordinators. The coordinators listen on ports 8000, 8002 and 8004. Writes go to the leader: if coordinator 1 is not the leader, the `PUT` answers `503` and the `x-minikv-leader` header tells you which one is.
 
 ```bash
-curl -X PUT --data-binary "hello" http://127.0.0.1:8000/s3/demo/hello.txt
-curl http://127.0.0.1:8002/s3/demo/hello.txt
-curl http://127.0.0.1:8004/s3/demo/hello.txt
+auth="Authorization: Bearer $MINIKV_TOKEN"
+curl --cacert "$MINIKV_TLS_CA" -H "$auth" -X PUT --data-binary "hello" https://127.0.0.1:8000/s3/demo/hello.txt
+curl --cacert "$MINIKV_TLS_CA" -H "$auth" https://127.0.0.1:8002/s3/demo/hello.txt
+curl --cacert "$MINIKV_TLS_CA" -H "$auth" https://127.0.0.1:8004/s3/demo/hello.txt
 ```
 
 ### One binary
@@ -117,13 +117,27 @@ curl http://127.0.0.1:8004/s3/demo/hello.txt
 `minikv` runs every node and the client:
 
 ```bash
-minikv coordinator --id coord-1 --peers coord-2:8001,coord-3:8001
-minikv volume --id vol-1 --coordinators http://coord-1:8000,http://coord-2:8000,http://coord-3:8000
-minikv put my-key --file ./data.bin
-minikv get my-key --output ./out.bin
+minikv certs --out ./certs coord-1 coord-2 coord-3 vol-1
+export MINIKV_TOKEN=...      # at least 16 characters, the same on every node and client
+export MINIKV_TLS_CA=./certs/ca.pem
+
+MINIKV_TLS_CERT=./certs/coord-1.pem MINIKV_TLS_KEY=./certs/coord-1-key.pem \
+  minikv coordinator --id coord-1 --peers coord-2:8001,coord-3:8001
+MINIKV_TLS_CERT=./certs/vol-1.pem MINIKV_TLS_KEY=./certs/vol-1-key.pem \
+  minikv volume --id vol-1 --coordinators coord-1:8000,coord-2:8000,coord-3:8000
+minikv put my-key --file ./data.bin --coordinator coord-1:8000
+minikv get my-key --output ./out.bin --coordinator coord-1:8000
 ```
 
-minikv reads no configuration file. Every option can also come from the `MINIKV_*` variable named after it: `--peers` from `MINIKV_PEERS`, `--coordinator` from `MINIKV_COORDINATOR`. An option given on the command line wins. `minikv coordinator --help` and `minikv volume --help` list the options and their defaults. `docker-compose.yml` starts a cluster of 3 coordinators and 3 volumes from one image.
+minikv reads no configuration file. Every option can also come from the `MINIKV_*` variable named after it: `--peers` from `MINIKV_PEERS`, `--coordinator` from `MINIKV_COORDINATOR`. An option given on the command line wins. `minikv coordinator --help` and `minikv volume --help` list the options and their defaults. `docker-compose.yml` starts a cluster of 3 coordinators and 3 volumes from one image; its first lines say how to create the certificates and the token.
+
+### Security
+
+- Between the nodes, gRPC uses mutual TLS: each node presents a certificate signed by the cluster CA and checks the certificate of the other. A node without one is refused.
+- The HTTP API is served over TLS only. Every request but `/health/live` and `/health/ready` carries the token, `Authorization: Bearer <token>`; without it, the answer is `401`. The volumes send it with their heartbeats.
+- A node does not start without its certificate, key, CA and a token of at least 16 characters.
+- A body over `--max-value-bytes` (64 MiB by default, and at most) gets `413`. A request gets `503` after 30 seconds, or at once when the coordinator already serves 1024 requests; a write that times out may still be applied.
+- `minikv certs` creates the CA and the node certificates (see `certs/README.md`). The certificates can also come from another CA, as long as each one names the host the other nodes use and allows both TLS server and client use.
 
 ## Core Features
 

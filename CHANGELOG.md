@@ -9,14 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `minikv certs` creates a certificate authority and a certificate for each node; run again with the same directory, it signs new certificates with the existing CA.
+
 ### Changed
 
+- **BREAKING:** every node serves HTTP and gRPC over TLS only, and does not start without `--tls-cert`, `--tls-key` and `--tls-ca` (or `MINIKV_TLS_CERT`, `MINIKV_TLS_KEY` and `MINIKV_TLS_CA`). Between the nodes, gRPC is mutual TLS: a node without a certificate signed by the cluster CA is refused.
+- **BREAKING:** every HTTP request but `/health/live` and `/health/ready` carries the token, `Authorization: Bearer <token>`, set on every node and client with `--token` or `MINIKV_TOKEN` (at least 16 characters); without it, the answer is `401`. The volumes send it with their heartbeats.
+- **BREAKING:** `minikv put`, `get` and `delete` talk HTTPS, need `--tls-ca` and the token, and refuse an `http://` coordinator address. The default coordinator is `https://localhost:8000`.
+- A body over `--max-value-bytes` (64 MiB by default, and at most) gets `413`. An HTTP request gets `503` after 30 seconds, or at once when the coordinator already serves 1024 requests. gRPC requests time out after 30 seconds.
+- `make serve` creates certificates and a token in `./data`.
 - **BREAKING:** one binary, `minikv`, replaces `minikv-coord`, `minikv-volume` and the `minikv` client: `minikv coordinator` and `minikv volume` take the options of `minikv-coord serve` and `minikv-volume serve`, and `minikv put`, `get` and `delete` take `--coordinator` after the subcommand.
 - **BREAKING:** every option can come from the `MINIKV_*` variable named after it (`--peers` from `MINIKV_PEERS`, `--coordinator` from `MINIKV_COORDINATOR`), and minikv reads no configuration file.
 - One `Dockerfile` builds an image for every node, and `docker-compose.yml` sets the nodes with `MINIKV_*` variables.
 - `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
 - The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
-- The Makefile has five targets: `check` (the checks of the CI, which now calls the same targets), `proto`, `serve`, `bench` and `clean`. `scripts/test_all.sh`, `scripts/release_ga.sh`, `scripts/restart_coord.sh` and `tests/collect_metrics.sh` are gone: they repeated the CI with other flags, or were not used.
+- The Makefile has four targets: `check` (the checks of the CI, which now calls the same targets), `proto`, `serve` and `clean`. `scripts/test_all.sh`, `scripts/release_ga.sh`, `scripts/restart_coord.sh` and `tests/collect_metrics.sh` are gone: they repeated the CI with other flags, or were not used.
 - CONTRIBUTING.md: pull requests of code are not accepted; bug reports and questions are welcome.
 - Dependencies updated within their semver ranges: `cargo audit` reports no known vulnerability (32 before).
 - Each dependency in `Cargo.toml` has a one-line reason. `reqwest` builds without its default features, so minikv no longer links OpenSSL.
@@ -25,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `scripts/benchmark.sh`, `bench/` and `make bench`: their k6 scenarios sent plain HTTP without a token. Measured benchmarks are planned before 3.0.0.
+- **BREAKING (library):** the `tls_cert_path` and `tls_key_path` fields of `CoordinatorConfig`, and `CoordinatorConfig::default`; `CoordinatorConfig::new` takes the TLS files and the token. `VolumeServerConfig::new` goes with them.
 - **BREAKING:** the `minikv-coord` and `minikv-volume` binaries; `minikv coordinator` and `minikv volume` replace them.
 - **BREAKING:** the configuration files `config.toml` and `config.local.toml` and the `MINIKV_COORDINATOR__*` variables; minikv-coord applied five of their settings, which are now options. `config.toml.example` goes with them.
 - **BREAKING (library):** `Config`, `NodeRole`, `VolumeConfig` and `RuntimeConfig`, and the `snapshot_threshold` and `num_shards` fields of `CoordinatorConfig`; nothing applied them.
