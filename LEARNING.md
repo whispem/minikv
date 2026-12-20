@@ -111,9 +111,7 @@ I had no formal tech background, but I wanted to understand how systems worked a
 - Highest Random Weight (HRW) placement across volume servers
 - Automatic failover: the remaining coordinators elect a new leader within about a second
 - Volume servers that register themselves through heartbeats
-- Range queries and batch operations
-- TLS for HTTP and gRPC in the coordinator library (`minikv-coord` cannot enable it yet)
-- Configuration from command-line flags, with part of the `[coordinator]` section of `config.toml`
+- One `minikv` binary for the coordinators, the volumes and the client, configured by options or `MINIKV_*` variables
 - Admin status endpoint (`/admin/status`): role, term, leader, commit index, volumes
 - S3-compatible API (PUT/GET/DELETE)
 

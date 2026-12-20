@@ -112,6 +112,19 @@ curl http://127.0.0.1:8002/s3/demo/hello.txt
 curl http://127.0.0.1:8004/s3/demo/hello.txt
 ```
 
+### One binary
+
+`minikv` runs every node and the client:
+
+```bash
+minikv coordinator --id coord-1 --peers coord-2:8001,coord-3:8001
+minikv volume --id vol-1 --coordinators http://coord-1:8000,http://coord-2:8000,http://coord-3:8000
+minikv put my-key --file ./data.bin
+minikv get my-key --output ./out.bin
+```
+
+minikv reads no configuration file. Every option can also come from the `MINIKV_*` variable named after it: `--peers` from `MINIKV_PEERS`, `--coordinator` from `MINIKV_COORDINATOR`. An option given on the command line wins. `minikv coordinator --help` and `minikv volume --help` list the options and their defaults. `docker-compose.yml` starts a cluster of 3 coordinators and 3 volumes from one image.
+
 ## Core Features
 
 Distribution and consistency:
@@ -200,7 +213,7 @@ Project layout:
 
 ```text
 src/
-  bin/          # minikv, minikv-coord, minikv-volume
+  main.rs       # the minikv binary: coordinator, volume, put, get, delete
   common/       # config, errors, hashing, metrics, Raft messages
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs

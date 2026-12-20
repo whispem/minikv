@@ -11,18 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING:** one binary, `minikv`, replaces `minikv-coord`, `minikv-volume` and the `minikv` client: `minikv coordinator` and `minikv volume` take the options of `minikv-coord serve` and `minikv-volume serve`, and `minikv put`, `get` and `delete` take `--coordinator` after the subcommand.
+- **BREAKING:** every option can come from the `MINIKV_*` variable named after it (`--peers` from `MINIKV_PEERS`, `--coordinator` from `MINIKV_COORDINATOR`), and minikv reads no configuration file.
+- One `Dockerfile` builds an image for every node, and `docker-compose.yml` sets the nodes with `MINIKV_*` variables.
 - `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
 - The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
 - The Makefile has five targets: `check` (the checks of the CI, which now calls the same targets), `proto`, `serve`, `bench` and `clean`. `scripts/test_all.sh`, `scripts/release_ga.sh`, `scripts/restart_coord.sh` and `tests/collect_metrics.sh` are gone: they repeated the CI with other flags, or were not used.
-- The `config.toml` at the root of the repository is gone: it set nothing that minikv-coord applies. `config.toml` and `config.local.toml` are now ignored by git, and `config.toml.example` documents the format.
 - CONTRIBUTING.md: pull requests of code are not accepted; bug reports and questions are welcome.
 - Dependencies updated within their semver ranges: `cargo audit` reports no known vulnerability (32 before).
-- Each dependency in `Cargo.toml` has a one-line reason. `reqwest` builds without its default features, so minikv no longer links OpenSSL, and `config` reads only TOML.
+- Each dependency in `Cargo.toml` has a one-line reason. `reqwest` builds without its default features, so minikv no longer links OpenSSL.
 - The CI runs `cargo audit` and `cargo deny` (advisories, licenses, sources, configured in `deny.toml`).
 - Building minikv no longer needs `protoc`: the code generated from `proto/kv.proto` is committed in `src/generated/minikv.rs`, and `build.rs` is gone. `make proto` regenerates it, and `tests/generated_proto.rs` fails when it does not match the proto file.
 
 ### Removed
 
+- **BREAKING:** the `minikv-coord` and `minikv-volume` binaries; `minikv coordinator` and `minikv volume` replace them.
+- **BREAKING:** the configuration files `config.toml` and `config.local.toml` and the `MINIKV_COORDINATOR__*` variables; minikv-coord applied five of their settings, which are now options. `config.toml.example` goes with them.
+- **BREAKING (library):** `Config`, `NodeRole`, `VolumeConfig` and `RuntimeConfig`, and the `snapshot_threshold` and `num_shards` fields of `CoordinatorConfig`; nothing applied them.
+- `Dockerfile.coordinator`, `Dockerfile.volume` and their entrypoint scripts; the `Dockerfile` replaces them.
 - **BREAKING (library):** LZ4 compression of blobs (`CompressionMode`, `BlobStore::open_with_compression`, `set_compression` and `compression_mode`); the volume server never turned it on. A volume that holds a compressed record written by 2.x does not open, with an error that names the file and the offset.
 - **BREAKING:** the `sled-backend`, `rocksdb` and `heavy-tests` Cargo features; none of them changed the build.
 - **BREAKING (library):** `init_global_store` and `get_global_store`; nothing called them.
