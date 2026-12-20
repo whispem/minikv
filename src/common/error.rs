@@ -80,18 +80,6 @@ pub enum Error {
 }
 
 impl Error {
-    /// Is this a retryable error?
-    pub fn is_retryable(&self) -> bool {
-        matches!(
-            self,
-            Error::Timeout(_)
-                | Error::ConnectionFailed(_)
-                | Error::ConsensusTimeout
-                | Error::NotLeader(_)
-                | Error::NoHealthyVolumes
-        )
-    }
-
     pub fn to_grpc_status(&self) -> tonic::Status {
         use tonic::Code;
         match self {

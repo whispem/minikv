@@ -1060,7 +1060,6 @@ dependencies = [
  "clap",
  "crc32fast",
  "futures-util",
- "percent-encoding",
  "postcard",
  "prost",
  "rand 0.8.8",

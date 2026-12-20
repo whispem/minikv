@@ -45,8 +45,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Command line, and the MINIKV_ environment variables of its options.
 clap = { version = "4", features = ["derive", "env"] }
-# Encoding of keys in URLs and file names.
-percent-encoding = "2.3"
 # Raft election timeouts, and S3 upload ids.
 rand = "0.8"
 # Concurrent RPCs to peers and volumes, and the blob stream of the volume Pull RPC.
