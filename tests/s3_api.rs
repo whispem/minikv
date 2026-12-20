@@ -1,200 +1,56 @@
-//! Basic test for the S3-compatible API (PUT then GET)
-use reqwest::Client;
-use std::env;
-use std::fs;
-use std::net::TcpListener;
-use std::process::{Child, Command, Stdio};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+//! The S3-compatible routes: objects are written, overwritten, read back and
+//! missing ones answer 404.
 
-fn get_free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
+mod support;
 
-fn resolve_bin(var_names: &[&str]) -> Option<String> {
-    for name in var_names {
-        if let Ok(value) = env::var(name) {
-            return Some(value);
-        }
+use reqwest::StatusCode;
+use support::Cluster;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn objects_are_written_overwritten_and_read_back() {
+    let cluster = Cluster::start(1);
+    cluster.wait_ready(1).await;
+    let client = &cluster.client;
+
+    for (key, value) in [
+        ("hello.txt", "Hello, S3!"),
+        ("obj1.txt", "foo"),
+        ("obj2.txt", "bar"),
+    ] {
+        let put = client
+            .put(cluster.url(&format!("/s3/testbucket/{}", key)))
+            .body(value)
+            .send()
+            .await
+            .unwrap();
+        assert!(put.status().is_success(), "PUT {}: {}", key, put.status());
     }
-    None
-}
-
-fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String) {
-    let coord_bin = resolve_bin(&["CARGO_BIN_EXE_minikv"])
-        .expect("Coordinator binary env var not set by cargo test");
-    let coord_data = format!("coord-s3-data-{}", test_id);
-    let _ = fs::remove_dir_all(&coord_data);
-    let _ = fs::create_dir_all(&coord_data);
-
-    let mut cmd = Command::new(coord_bin);
-    cmd.args([
-        "coordinator",
-        "--id",
-        &format!("coord-s3-{}", test_id),
-        "--bind",
-        &format!("127.0.0.1:{}", http_port),
-        "--grpc",
-        &format!("127.0.0.1:{}", grpc_port),
-        "--db",
-        &coord_data,
-        "--replicas",
-        "1",
-    ]);
-    cmd.env_clear();
-    for (key, value) in env::vars() {
-        if !key.starts_with("MINIKV_") && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
-            cmd.env(&key, &value);
-        }
-    }
-    cmd.env("RUST_LOG", "debug");
-    cmd.env("RUST_BACKTRACE", "1");
-
-    let log =
-        fs::File::create(format!("coord-s3-{}.log", test_id)).expect("Failed to create log file");
-    let log_err = log.try_clone().expect("Failed to clone log file");
-    cmd.stdout(Stdio::from(log));
-    cmd.stderr(Stdio::from(log_err));
-
-    (
-        cmd.spawn()
-            .expect("Failed to launch the minikv coordinator"),
-        coord_data,
-    )
-}
-
-fn start_volume(
-    http_port: u16,
-    grpc_port: u16,
-    coord_http_port: u16,
-    test_id: &str,
-) -> (Child, String, String) {
-    let volume_bin = resolve_bin(&["CARGO_BIN_EXE_minikv"])
-        .expect("Volume binary env var not set by cargo test");
-    let vol_data = format!("vol-s3-data-{}", test_id);
-    let vol_wal = format!("vol-s3-wal-{}", test_id);
-    let _ = fs::remove_dir_all(&vol_data);
-    let _ = fs::remove_dir_all(&vol_wal);
-    let _ = fs::create_dir_all(&vol_data);
-    let _ = fs::create_dir_all(&vol_wal);
-
-    let mut cmd = Command::new(volume_bin);
-    cmd.args([
-        "volume",
-        "--id",
-        &format!("vol-s3-{}", test_id),
-        "--bind",
-        &format!("127.0.0.1:{}", http_port),
-        "--grpc",
-        &format!("127.0.0.1:{}", grpc_port),
-        "--data",
-        &vol_data,
-        "--wal",
-        &vol_wal,
-        "--coordinators",
-        &format!("http://127.0.0.1:{}", coord_http_port),
-    ]);
-    cmd.env_clear();
-    for (key, value) in env::vars() {
-        if !key.starts_with("MINIKV_") && key != "RUST_LOG" && key != "RUST_BACKTRACE" {
-            cmd.env(&key, &value);
-        }
-    }
-    cmd.env("RUST_LOG", "debug");
-    cmd.env("RUST_BACKTRACE", "1");
-
-    let log =
-        fs::File::create(format!("vol-s3-{}.log", test_id)).expect("Failed to create log file");
-    let log_err = log.try_clone().expect("Failed to clone log file");
-    cmd.stdout(Stdio::from(log));
-    cmd.stderr(Stdio::from(log_err));
-
-    (
-        cmd.spawn().expect("Failed to launch the minikv volume"),
-        vol_data,
-        vol_wal,
-    )
-}
-
-async fn wait_for_endpoint(childs: &mut [&mut Child], url: &str) {
-    let client = Client::new();
-    let start = Instant::now();
-    loop {
-        for child in childs.iter_mut() {
-            if let Some(status) = child.try_wait().expect("Error waiting for server") {
-                panic!("A server exited prematurely (exit code {status})");
-            }
-        }
-        if start.elapsed() > Duration::from_secs(30) {
-            panic!("Timeout: endpoint not ready at {url}");
-        }
-        if let Ok(resp) = client.get(url).send().await
-            && (resp.status().is_success() || resp.status().as_u16() == 404)
-        {
-            break;
-        }
-        sleep(Duration::from_millis(100));
-    }
-}
-
-#[tokio::test]
-async fn test_s3_put_get() {
-    if resolve_bin(&["CARGO_BIN_EXE_minikv"]).is_none()
-        || resolve_bin(&["CARGO_BIN_EXE_minikv"]).is_none()
-    {
-        eprintln!("Skipping test_s3_put_get: required binary env vars are not set");
-        return;
-    }
-
-    let test_id = format!(
-        "{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-    );
-
-    let coord_http = get_free_port();
-    let coord_grpc = get_free_port();
-    let vol_http = get_free_port();
-    let vol_grpc = get_free_port();
-
-    let (mut coord, coord_data) = start_coord(coord_http, coord_grpc, &test_id);
-    let live_url = format!("http://127.0.0.1:{}/health/live", coord_http);
-    wait_for_endpoint(&mut [&mut coord], &live_url).await;
-
-    let (mut volume, vol_data, vol_wal) = start_volume(vol_http, vol_grpc, coord_http, &test_id);
-
-    let s3_url = format!("http://127.0.0.1:{}/s3/testbucket/hello.txt", coord_http);
-    wait_for_endpoint(&mut [&mut coord], &s3_url).await;
-
-    let client = Client::new();
-    let data = b"Hello, S3!";
-    let put_resp = client
-        .put(&s3_url)
-        .body(data.as_ref())
+    let overwrite = client
+        .put(cluster.url("/s3/testbucket/hello.txt"))
+        .body("second")
         .send()
         .await
         .unwrap();
-    assert!(put_resp.status().is_success(), "PUT failed: {:?}", put_resp);
-    let get_resp = client.get(&s3_url).send().await.unwrap();
-    assert!(get_resp.status().is_success(), "GET failed: {:?}", get_resp);
-    let body = get_resp.bytes().await.unwrap();
-    assert_eq!(body.as_ref(), data, "GET body mismatch");
+    assert!(overwrite.status().is_success());
 
-    let _ = coord.kill();
-    let _ = coord.wait();
-    let _ = volume.kill();
-    let _ = volume.wait();
+    for (key, value) in [
+        ("hello.txt", "second"),
+        ("obj1.txt", "foo"),
+        ("obj2.txt", "bar"),
+    ] {
+        let get = client
+            .get(cluster.url(&format!("/s3/testbucket/{}", key)))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get.status(), StatusCode::OK, "GET {}", key);
+        assert_eq!(get.text().await.unwrap(), value, "GET {}", key);
+    }
 
-    let _ = fs::remove_file(format!("coord-s3-{}.log", test_id));
-    let _ = fs::remove_file(format!("vol-s3-{}.log", test_id));
-    let _ = fs::remove_dir_all(coord_data);
-    let _ = fs::remove_dir_all(vol_data);
-    let _ = fs::remove_dir_all(vol_wal);
+    let missing = client
+        .get(cluster.url("/s3/testbucket/notfound.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }

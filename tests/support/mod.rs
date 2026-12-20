@@ -17,6 +17,69 @@ use std::time::{Duration, Instant};
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_minikv");
 
+/// Token of the clusters that the tests start.
+pub const TOKEN: &str = "test-token-0123456789abcdef";
+
+/// A CA and node certificates written by `minikv certs`.
+pub struct Certs {
+    pub dir: PathBuf,
+}
+
+impl Certs {
+    /// Runs `minikv certs` for `names`, in `dir/certs`.
+    pub fn create(dir: &Path, names: &[&str]) -> Self {
+        let dir = dir.join("certs");
+        let mut args = vec!["certs", "--out", dir.to_str().unwrap()];
+        args.extend_from_slice(names);
+        let output = cli(&args);
+        assert!(output.status.success(), "minikv certs: {}", stderr(&output));
+        Self { dir }
+    }
+
+    pub fn ca(&self) -> PathBuf {
+        self.dir.join("ca.pem")
+    }
+
+    /// The `MINIKV_*` variables that give node `name` its TLS files and the
+    /// token.
+    pub fn node_env(&self, name: &str) -> Vec<(String, String)> {
+        let path = |file: String| self.dir.join(file).display().to_string();
+        vec![
+            ("MINIKV_TLS_CERT".into(), path(format!("{}.pem", name))),
+            ("MINIKV_TLS_KEY".into(), path(format!("{}-key.pem", name))),
+            ("MINIKV_TLS_CA".into(), path("ca.pem".into())),
+            ("MINIKV_TOKEN".into(), TOKEN.into()),
+        ]
+    }
+
+    /// The `MINIKV_*` variables of the `minikv` client.
+    pub fn client_env(&self) -> Vec<(String, String)> {
+        vec![
+            ("MINIKV_TLS_CA".into(), self.ca().display().to_string()),
+            ("MINIKV_TOKEN".into(), TOKEN.into()),
+        ]
+    }
+
+    /// An HTTPS client that trusts the CA and, with `token`, sends it.
+    pub fn client(&self, token: Option<&str>) -> Client {
+        let ca = reqwest::Certificate::from_pem(&fs::read(self.ca()).unwrap()).unwrap();
+        let mut headers = reqwest::header::HeaderMap::new();
+        if let Some(token) = token {
+            headers.insert(
+                reqwest::header::AUTHORIZATION,
+                format!("Bearer {}", token).parse().unwrap(),
+            );
+        }
+        Client::builder()
+            .tls_built_in_root_certs(false)
+            .add_root_certificate(ca)
+            .default_headers(headers)
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+    }
+}
+
 static USED_PORTS: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
 
 /// A TCP port that is free now and that no other test of this binary got.
@@ -173,10 +236,13 @@ impl Drop for Process {
 
 /// One coordinator, with a replication factor of 1, and some volume servers.
 pub struct Cluster {
+    pub certs: Certs,
     pub coordinator: Process,
     pub volumes: Vec<Process>,
     pub volume_urls: Vec<String>,
     pub url: String,
+    /// gRPC address of the coordinator, `127.0.0.1:port`.
+    pub grpc: String,
     pub client: Client,
     // Dropped last, after the processes.
     pub dir: tempfile::TempDir,
@@ -184,27 +250,36 @@ pub struct Cluster {
 
 impl Cluster {
     pub fn start(volume_count: usize) -> Self {
+        Self::start_with(volume_count, &[])
+    }
+
+    /// Same as [`Cluster::start`], with more options for the coordinator.
+    pub fn start_with(volume_count: usize, coordinator_args: &[&str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let (http, grpc) = (free_port(), free_port());
-        let url = format!("http://127.0.0.1:{}", http);
-        let coordinator = Process::start(
-            "coord",
-            BIN,
-            vec![
-                "coordinator".into(),
-                "--id".into(),
-                "coord".into(),
-                "--bind".into(),
-                format!("127.0.0.1:{}", http),
-                "--grpc".into(),
-                format!("127.0.0.1:{}", grpc),
-                "--db".into(),
-                dir.path().join("coord").display().to_string(),
-                "--replicas".into(),
-                "1".into(),
-            ],
+        let mut names = vec!["coord".to_string()];
+        names.extend((0..volume_count).map(|i| format!("vol-{}", i)));
+        let certs = Certs::create(
             dir.path(),
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
         );
+        let (http, grpc) = (free_port(), free_port());
+        let url = format!("https://127.0.0.1:{}", http);
+        let mut args: Vec<String> = vec![
+            "coordinator".into(),
+            "--id".into(),
+            "coord".into(),
+            "--bind".into(),
+            format!("127.0.0.1:{}", http),
+            "--grpc".into(),
+            format!("127.0.0.1:{}", grpc),
+            "--db".into(),
+            dir.path().join("coord").display().to_string(),
+            "--replicas".into(),
+            "1".into(),
+        ];
+        args.extend(coordinator_args.iter().map(|a| a.to_string()));
+        let coordinator =
+            Process::start_with_env("coord", BIN, args, dir.path(), certs.node_env("coord"));
 
         let mut volumes = Vec::new();
         let mut volume_urls = Vec::new();
@@ -212,7 +287,7 @@ impl Cluster {
             let (http, grpc) = (free_port(), free_port());
             let name = format!("vol-{}", i);
             let data = dir.path().join(&name);
-            volumes.push(Process::start(
+            volumes.push(Process::start_with_env(
                 &name,
                 BIN,
                 vec![
@@ -233,21 +308,29 @@ impl Cluster {
                     "200".into(),
                 ],
                 dir.path(),
+                certs.node_env(&name),
             ));
-            volume_urls.push(format!("http://127.0.0.1:{}", http));
+            volume_urls.push(format!("https://127.0.0.1:{}", http));
         }
 
+        let client = certs.client(Some(TOKEN));
         Self {
+            certs,
             coordinator,
             volumes,
             volume_urls,
             url,
-            client: Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .unwrap(),
+            grpc: format!("127.0.0.1:{}", grpc),
+            client,
             dir,
         }
+    }
+
+    /// Runs the `minikv` client with `args`, the CA and the token.
+    pub fn cli(&self, args: &[&str]) -> Output {
+        let env = self.certs.client_env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        cli_with_env(args, &env)
     }
 
     /// The coordinator URL of `path`, which starts with `/`.

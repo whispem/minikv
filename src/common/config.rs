@@ -4,6 +4,7 @@
 //! options of `minikv coordinator` or `minikv volume`, or from the matching
 //! `MINIKV_*` environment variables.
 
+use crate::common::{NodeTls, Token};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -21,7 +22,14 @@ pub const DEFAULT_REPLICAS: usize = 3;
 
 /// Coordinator that `minikv put`, `get` and `delete` talk to by default: the
 /// default HTTP address of a coordinator, on this machine.
-pub const DEFAULT_COORDINATOR_URL: &str = "http://localhost:8000";
+pub const DEFAULT_COORDINATOR_URL: &str = "https://localhost:8000";
+
+/// Largest value that minikv stores, and the default of `--max-value-bytes`.
+pub const MAX_VALUE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Largest gRPC message between the nodes: a value, its key and the fields
+/// around them.
+pub const MAX_GRPC_MESSAGE_BYTES: usize = MAX_VALUE_BYTES + 1024 * 1024;
 
 const ELECTION_TIMEOUT_MS: u64 = 300;
 const HEARTBEAT_INTERVAL_MS: u64 = 50;
@@ -29,10 +37,10 @@ const HEARTBEAT_INTERVAL_MS: u64 = 50;
 /// Settings of a coordinator.
 #[derive(Debug, Clone)]
 pub struct CoordinatorConfig {
-    /// HTTP API.
+    /// HTTP API, over TLS.
     pub bind_addr: SocketAddr,
 
-    /// gRPC, between the nodes.
+    /// gRPC between the nodes, over mutual TLS.
     pub grpc_addr: SocketAddr,
 
     /// Metadata and Raft log.
@@ -50,16 +58,20 @@ pub struct CoordinatorConfig {
     /// Interval between the heartbeats of the Raft leader, in milliseconds.
     pub heartbeat_interval_ms: u64,
 
-    /// PEM certificate. With `tls_key_path`, [`crate::Coordinator`] serves
-    /// HTTP and gRPC over TLS. The `minikv` command line cannot enable TLS.
-    pub tls_cert_path: Option<String>,
+    /// Certificate, key and CA of the node.
+    pub tls: NodeTls,
 
-    /// PEM private key: see `tls_cert_path`.
-    pub tls_key_path: Option<String>,
+    /// Carried by every HTTP request but the health checks.
+    pub token: Token,
+
+    /// Largest value accepted, at most [`MAX_VALUE_BYTES`].
+    pub max_value_bytes: usize,
 }
 
-impl Default for CoordinatorConfig {
-    fn default() -> Self {
+impl CoordinatorConfig {
+    /// The defaults of the `minikv coordinator` options, with `tls` and
+    /// `token`.
+    pub fn new(tls: NodeTls, token: Token) -> Self {
         Self {
             // The constants are valid socket addresses.
             bind_addr: DEFAULT_COORDINATOR_HTTP_ADDR.parse().unwrap(),
@@ -69,8 +81,9 @@ impl Default for CoordinatorConfig {
             replicas: DEFAULT_REPLICAS,
             election_timeout_ms: ELECTION_TIMEOUT_MS,
             heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
-            tls_cert_path: None,
-            tls_key_path: None,
+            tls,
+            token,
+            max_value_bytes: MAX_VALUE_BYTES,
         }
     }
 }

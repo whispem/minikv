@@ -5,7 +5,7 @@
 mod support;
 
 use std::fs;
-use support::{Cluster, cli, cli_with_env, stderr};
+use support::{Certs, Cluster, cli_with_env, stderr};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn put_get_delete_keep_bytes_and_report_errors() {
@@ -19,7 +19,7 @@ async fn put_get_delete_keep_bytes_and_report_errors() {
     let input = dir.join("in.bin");
     fs::write(&input, &value).unwrap();
 
-    let put = cli(&[
+    let put = cluster.cli(&[
         "put",
         "bin",
         "--file",
@@ -30,7 +30,7 @@ async fn put_get_delete_keep_bytes_and_report_errors() {
     assert!(put.status.success(), "{}", stderr(&put));
 
     let output = dir.join("out.bin");
-    let get = cli(&[
+    let get = cluster.cli(&[
         "get",
         "bin",
         "--output",
@@ -43,13 +43,16 @@ async fn put_get_delete_keep_bytes_and_report_errors() {
 
     // Without `--output`, the raw value goes to standard output. The
     // coordinator can come from the environment.
-    let get = cli_with_env(&["get", "bin"], &[("MINIKV_COORDINATOR", url)]);
+    let mut env = cluster.certs.client_env();
+    env.push(("MINIKV_COORDINATOR".into(), url.to_string()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let get = cli_with_env(&["get", "bin"], &env);
     assert!(get.status.success(), "{}", stderr(&get));
     assert_eq!(get.stdout, value);
 
     // A missing key is an error, and nothing is written.
     let missing = dir.join("missing.bin");
-    let get = cli(&[
+    let get = cluster.cli(&[
         "get",
         "missing",
         "--output",
@@ -65,7 +68,7 @@ async fn put_get_delete_keep_bytes_and_report_errors() {
     );
     assert!(!missing.exists());
 
-    let delete = cli(&["delete", "missing", "--coordinator", url]);
+    let delete = cluster.cli(&["delete", "missing", "--coordinator", url]);
     assert_eq!(delete.status.code(), Some(1), "{}", stderr(&delete));
     assert!(
         stderr(&delete).contains("error: DELETE missing failed: 404"),
@@ -73,9 +76,9 @@ async fn put_get_delete_keep_bytes_and_report_errors() {
         stderr(&delete)
     );
 
-    let delete = cli(&["delete", "bin", "--coordinator", url]);
+    let delete = cluster.cli(&["delete", "bin", "--coordinator", url]);
     assert!(delete.status.success(), "{}", stderr(&delete));
-    let get = cli(&["get", "bin", "--coordinator", url]);
+    let get = cluster.cli(&["get", "bin", "--coordinator", url]);
     assert_eq!(get.status.code(), Some(1), "{}", stderr(&get));
     assert!(get.stdout.is_empty());
 }
@@ -88,7 +91,7 @@ async fn put_fails_when_the_coordinator_refuses_the_write() {
     let input = cluster.dir.path().join("in.txt");
     fs::write(&input, b"value").unwrap();
 
-    let put = cli(&[
+    let put = cluster.cli(&[
         "put",
         "key",
         "--file",
@@ -106,10 +109,22 @@ async fn put_fails_when_the_coordinator_refuses_the_write() {
 
 #[test]
 fn unreachable_coordinator_is_an_error() {
-    let output = cli(&["get", "key", "--coordinator", "http://127.0.0.1:9"]);
+    let dir = tempfile::tempdir().unwrap();
+    let env = Certs::create(dir.path(), &["node"]).client_env();
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+
+    let output = cli_with_env(&["get", "key", "--coordinator", "127.0.0.1:9"], &env);
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("error: cannot reach the coordinator at http://127.0.0.1:9"),
+        stderr(&output).contains("error: cannot reach the coordinator at https://127.0.0.1:9"),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = cli_with_env(&["get", "key", "--coordinator", "http://127.0.0.1:9"], &env);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("uses http: minikv serves HTTPS only"),
         "{}",
         stderr(&output)
     );

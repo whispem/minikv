@@ -197,9 +197,7 @@ Steps:
 
 Success criteria:
 - No crash loop, no unbounded memory growth.
-- k6 reports latencies and success rates: `/metrics` has no latency or error counter.
-
-`scripts/benchmark.sh` starts its own cluster and sends its requests to the leader. The scenarios under `bench/` target one coordinator (`make bench-all` starts a cluster of one coordinator and one volume). All of them count only `200` as a success.
+- `/metrics` has no latency or error counter: the client measures them.
 
 ## Not Implemented
 

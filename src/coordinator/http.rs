@@ -45,11 +45,17 @@ use axum::{
 use serde_json::json;
 use std::sync::Arc;
 
+use crate::common::Token;
 use crate::coordinator::metadata::MetadataStore;
 use crate::coordinator::objects::{ObjectError, ObjectStore, VolumeHeartbeat};
 use crate::coordinator::placement::PlacementManager;
 use crate::coordinator::raft_node::{RaftNode, RaftRole};
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::header;
+use axum::middleware::{self, Next};
 use axum::response::Response;
+use std::time::Duration;
+use tokio::sync::Semaphore;
 
 impl IntoResponse for ObjectError {
     fn into_response(self) -> Response {
@@ -197,8 +203,25 @@ async fn volume_heartbeat(
     }
 }
 
-pub fn create_router(state: CoordState) -> Router {
-    Router::new()
+/// What a coordinator requires of an HTTP request.
+#[derive(Clone, Debug)]
+pub struct HttpGuard {
+    /// Carried by every request but the health checks.
+    pub token: Token,
+    /// Largest body accepted: a larger one gets `413 Payload Too Large`.
+    pub max_value_bytes: usize,
+}
+
+/// A request that takes longer gets `503`. A write that times out may still
+/// be applied: the client cannot tell.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Requests served at the same time by one coordinator, health checks apart.
+/// One more gets `503` at once, instead of waiting.
+pub const MAX_CONCURRENT_REQUESTS: usize = 1024;
+
+pub fn create_router(state: CoordState, guard: HttpGuard) -> Router {
+    let protected = Router::new()
         .route(
             "/s3/:bucket/:key",
             axum::routing::put(s3_put_object)
@@ -217,10 +240,61 @@ pub fn create_router(state: CoordState) -> Router {
             axum::routing::post(volume_heartbeat),
         )
         .route("/admin/status", axum::routing::get(admin_status))
+        .route("/metrics", axum::routing::get(metrics))
+        .layer(DefaultBodyLimit::max(guard.max_value_bytes))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::new(guard.token),
+            require_token,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+            limit_requests,
+        ));
+    Router::new()
         .route("/health/ready", axum::routing::get(health_ready))
         .route("/health/live", axum::routing::get(health_live))
-        .route("/metrics", axum::routing::get(metrics))
+        .merge(protected)
         .with_state(state)
+}
+
+async fn require_token(State(token): State<Arc<Token>>, request: Request, next: Next) -> Response {
+    let authorization = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+    if token.authorizes(authorization) {
+        return next.run(request).await;
+    }
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, "Bearer")],
+        axum::Json(json!({ "error": "missing or wrong token" })),
+    )
+        .into_response()
+}
+
+async fn limit_requests(
+    State(slots): State<Arc<Semaphore>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Ok(_slot) = slots.try_acquire() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({ "error": "too many requests at the same time" })),
+        )
+            .into_response();
+    };
+    match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(json!({
+                "error": format!("no answer within {} s", REQUEST_TIMEOUT.as_secs())
+            })),
+        )
+            .into_response(),
+    }
 }
 
 async fn health_ready(State(state): State<CoordState>) -> impl IntoResponse {

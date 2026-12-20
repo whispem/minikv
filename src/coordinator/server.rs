@@ -1,9 +1,6 @@
-use axum_server::tls_rustls::{RustlsConfig, bind_rustls};
-use std::future::IntoFuture;
-
 use crate::common::{CoordinatorConfig, Result};
 use crate::coordinator::grpc::CoordGrpcService;
-use crate::coordinator::http::{CoordState, create_router};
+use crate::coordinator::http::{CoordState, HttpGuard, REQUEST_TIMEOUT, create_router};
 use crate::coordinator::metadata::MetadataStore;
 use crate::coordinator::objects::ObjectStore;
 use crate::coordinator::placement::PlacementManager;
@@ -27,6 +24,10 @@ impl Coordinator {
         tracing::info!("  gRPC API: {}", self.config.grpc_addr);
         tracing::info!("  DB path: {}", self.config.db_path.display());
         tracing::info!("  Replicas: {}", self.config.replicas);
+
+        crate::common::tls::install_crypto_provider();
+        crate::common::tls::set_grpc_client_tls(self.config.tls.grpc_client());
+        let http_tls = self.config.tls.http_server().await?;
 
         let metadata = Arc::new(MetadataStore::open(&self.config.db_path)?);
 
@@ -56,52 +57,27 @@ impl Coordinator {
             raft: raft.clone(),
             objects: objects.clone(),
         };
-        let http_router = create_router(http_state);
-
-        let use_tls = self.config.tls_cert_path.is_some() && self.config.tls_key_path.is_some();
-        use std::future::Future;
-        use std::pin::Pin;
-        let http_server: Pin<
-            Box<dyn Future<Output = std::result::Result<(), std::io::Error>> + Send>,
-        > = if use_tls {
-            let cert_path = self.config.tls_cert_path.as_ref().unwrap();
-            let key_path = self.config.tls_key_path.as_ref().unwrap();
-            let rustls_config = RustlsConfig::from_pem_file(cert_path, key_path)
-                .await
-                .unwrap();
-            Box::pin(
-                bind_rustls(self.config.bind_addr, rustls_config)
-                    .serve(http_router.clone().into_make_service()),
-            )
-        } else {
-            let http_listener = tokio::net::TcpListener::bind(self.config.bind_addr).await?;
-            Box::pin(axum::serve(http_listener, http_router.clone()).into_future())
-        };
+        let http_router = create_router(
+            http_state,
+            HttpGuard {
+                token: self.config.token.clone(),
+                max_value_bytes: self.config.max_value_bytes,
+            },
+        );
+        let http_server = axum_server::bind_rustls(self.config.bind_addr, http_tls)
+            .serve(http_router.into_make_service());
 
         let grpc_service = CoordGrpcService::with_raft(raft.clone());
         let grpc_listener = tokio::net::TcpListener::bind(self.config.grpc_addr).await?;
         let grpc_incoming =
             tonic::transport::server::TcpIncoming::from_listener(grpc_listener, true, None)
                 .map_err(|e| crate::Error::Internal(format!("gRPC listener error: {}", e)))?;
-        let grpc_server = if let (Some(cert_path), Some(key_path)) = (
-            self.config.tls_cert_path.as_ref(),
-            self.config.tls_key_path.as_ref(),
-        ) {
-            use tokio::fs;
-            use tonic::transport::{Identity, ServerTlsConfig};
-            let cert = fs::read(cert_path).await.expect("Cannot read TLS cert");
-            let key = fs::read(key_path).await.expect("Cannot read TLS key");
-            let identity = Identity::from_pem(cert, key);
-            tonic::transport::Server::builder()
-                .tls_config(ServerTlsConfig::new().identity(identity))
-                .expect("Invalid TLS config")
-                .add_service(grpc_service.into_server())
-                .serve_with_incoming(grpc_incoming)
-        } else {
-            tonic::transport::Server::builder()
-                .add_service(grpc_service.into_server())
-                .serve_with_incoming(grpc_incoming)
-        };
+        let grpc_server = tonic::transport::Server::builder()
+            .tls_config(self.config.tls.grpc_server())
+            .map_err(|e| crate::Error::InvalidConfig(format!("TLS: {}", e)))?
+            .timeout(REQUEST_TIMEOUT)
+            .add_service(grpc_service.into_server())
+            .serve_with_incoming(grpc_incoming);
 
         tracing::info!("Coordinator ready ({:?})", raft.get_role());
 

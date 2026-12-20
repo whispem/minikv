@@ -50,6 +50,10 @@
 //! can also come from the `MINIKV_*` variable named after it (`MINIKV_ID`,
 //! `MINIKV_PEERS`); minikv reads no configuration file.
 //!
+//! Every node also needs `--tls-cert`, `--tls-key` and `--tls-ca` (from
+//! `minikv certs`) and the token of the HTTP API, best given as
+//! `MINIKV_TOKEN`.
+//!
 //! ### Start a volume server
 //! ```bash
 //! minikv volume \
@@ -59,10 +63,10 @@
 //!   --advertise vol-1:6001 \
 //!   --data ./vol-data \
 //!   --wal ./vol-wal \
-//!   --coordinators http://coord-1:8000,http://coord-2:8000,http://coord-3:8000
+//!   --coordinators coord-1:8000,coord-2:8000,coord-3:8000
 //! ```
 //!
-//! `--coordinators` lists the HTTP addresses of every coordinator: the volume
+//! `--coordinators` lists the HTTPS addresses of every coordinator: the volume
 //! sends its heartbeats to each of them. `--advertise` is the gRPC address
 //! the coordinators use to reach the volume (by default, the `--grpc` address,
 //! with 127.0.0.1 in place of 0.0.0.0).
@@ -70,7 +74,7 @@
 //! ### Use the CLI
 //! ```bash
 //! # Put a blob
-//! minikv put my-key --file ./data.bin --coordinator http://localhost:8000
+//! minikv put my-key --file ./data.bin --coordinator coord-1:8000
 //!
 //! # Get a blob
 //! minikv get my-key --output ./out.bin
@@ -79,9 +83,11 @@
 //! minikv delete my-key
 //! ```
 //!
-//! The CLI uses `MINIKV_COORDINATOR`, then `http://localhost:8000`, when
-//! `--coordinator` is not given.
+//! The CLI uses `MINIKV_COORDINATOR`, then `https://localhost:8000`, when
+//! `--coordinator` is not given. It needs the CA certificate (`--tls-ca` or
+//! `MINIKV_TLS_CA`) and the token (`MINIKV_TOKEN`).
 
+pub mod certs;
 pub mod common;
 pub mod coordinator;
 pub mod volume;

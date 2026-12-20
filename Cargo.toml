@@ -18,9 +18,13 @@ tonic = { version = "0.12", features = ["tls"] }
 prost = "0.13"
 # Public HTTP API, and its TLS listener.
 axum = "0.7"
-axum-server = { version = "0.8", features = ["tls-rustls"] }
-# HTTP client of the CLI and of the volume heartbeats.
-reqwest = { version = "0.12", default-features = false }
+axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+# The one TLS crypto provider of the process (ring), installed at startup.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
+# `minikv certs`: the certificate authority and the node certificates.
+rcgen = "0.13"
+# HTTPS client of the CLI and of the volume heartbeats; it trusts only the cluster CA.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots"] }
 # Metadata store of the coordinators.
 rocksdb = "0.25"
 # JSON of the HTTP API, and the Raft log encoding.

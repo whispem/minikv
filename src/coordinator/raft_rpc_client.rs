@@ -1,7 +1,8 @@
 use crate::common::raft::{AppendRequest, AppendResponse, VoteRequest, VoteResponse};
+use crate::common::tls::grpc_endpoint;
 use crate::proto::coordinator_internal_client::CoordinatorInternalClient;
 use std::time::Duration;
-use tonic::transport::{Channel, Endpoint};
+use tonic::transport::Channel;
 
 pub type PeerClient = CoordinatorInternalClient<Channel>;
 
@@ -18,7 +19,7 @@ pub fn normalize_addr(addr: &str) -> String {
 }
 
 pub fn lazy_client(addr: &str) -> Result<PeerClient, tonic::Status> {
-    let endpoint = Endpoint::from_shared(normalize_addr(addr))
+    let endpoint = grpc_endpoint(addr)
         .map_err(|e| tonic::Status::invalid_argument(e.to_string()))?
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT);

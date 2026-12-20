@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
-pub const MAX_MESSAGE_SIZE: usize = 64 * 1024 * 1024;
+pub use crate::common::config::MAX_GRPC_MESSAGE_BYTES as MAX_MESSAGE_SIZE;
 const CHUNK_SIZE: usize = 1024 * 1024;
 const STAGING_TTL: Duration = Duration::from_secs(120);
 
