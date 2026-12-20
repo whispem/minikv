@@ -200,6 +200,30 @@ impl Process {
         }
     }
 
+    /// Sends `signal` (`STOP`, `CONT`) to the process with kill(1).
+    pub fn signal(&self, signal: &str) {
+        if let Some(child) = &self.child {
+            let status = Command::new("kill")
+                .arg(format!("-{}", signal))
+                .arg(child.id().to_string())
+                .status()
+                .unwrap();
+            assert!(status.success(), "kill -{} {}", signal, self.name);
+        }
+    }
+
+    /// Whether the process is started and not stopped with [`Process::stop`].
+    pub fn is_running(&self) -> bool {
+        self.child.is_some()
+    }
+
+    /// Starts the process if it is not running.
+    pub fn start_again(&mut self) {
+        if self.child.is_none() {
+            self.spawn();
+        }
+    }
+
     /// Starts the process again with the same arguments and directory.
     pub fn restart(&mut self) {
         self.stop();
@@ -390,5 +414,159 @@ impl Cluster {
             .await
             .ok()?;
         serde_json::from_str(&response.text().await.ok()?).ok()
+    }
+}
+
+/// Several coordinators, which elect a leader with Raft, and volume servers
+/// that send their heartbeats to all of them.
+pub struct RaftCluster {
+    pub certs: Certs,
+    pub coordinators: Vec<Process>,
+    pub coordinator_urls: Vec<String>,
+    pub volumes: Vec<Process>,
+    pub client: Client,
+    // Dropped last, after the processes.
+    pub dir: tempfile::TempDir,
+}
+
+impl RaftCluster {
+    pub fn start(coordinator_count: usize, volume_count: usize, replicas: usize) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut names: Vec<String> = (0..coordinator_count)
+            .map(|i| format!("coord-{}", i))
+            .collect();
+        names.extend((0..volume_count).map(|i| format!("vol-{}", i)));
+        let certs = Certs::create(
+            dir.path(),
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+
+        let ports: Vec<(u16, u16)> = (0..coordinator_count)
+            .map(|_| (free_port(), free_port()))
+            .collect();
+        let coordinator_urls: Vec<String> = ports
+            .iter()
+            .map(|(http, _)| format!("https://127.0.0.1:{}", http))
+            .collect();
+        let coordinators = ports
+            .iter()
+            .enumerate()
+            .map(|(i, (http, grpc))| {
+                let name = format!("coord-{}", i);
+                let peers: Vec<String> = ports
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, (_, grpc))| format!("127.0.0.1:{}", grpc))
+                    .collect();
+                let args = vec![
+                    "coordinator".into(),
+                    "--id".into(),
+                    name.clone(),
+                    "--bind".into(),
+                    format!("127.0.0.1:{}", http),
+                    "--grpc".into(),
+                    format!("127.0.0.1:{}", grpc),
+                    "--db".into(),
+                    dir.path().join(&name).display().to_string(),
+                    "--peers".into(),
+                    peers.join(","),
+                    "--replicas".into(),
+                    replicas.to_string(),
+                ];
+                Process::start_with_env(&name, BIN, args, dir.path(), certs.node_env(&name))
+            })
+            .collect();
+
+        let volumes = (0..volume_count)
+            .map(|i| {
+                let name = format!("vol-{}", i);
+                let data = dir.path().join(&name);
+                let args = vec![
+                    "volume".into(),
+                    "--id".into(),
+                    name.clone(),
+                    "--bind".into(),
+                    format!("127.0.0.1:{}", free_port()),
+                    "--grpc".into(),
+                    format!("127.0.0.1:{}", free_port()),
+                    "--data".into(),
+                    data.join("data").display().to_string(),
+                    "--wal".into(),
+                    data.join("wal").display().to_string(),
+                    "--coordinators".into(),
+                    coordinator_urls.join(","),
+                    "--heartbeat-ms".into(),
+                    "200".into(),
+                ];
+                Process::start_with_env(&name, BIN, args, dir.path(), certs.node_env(&name))
+            })
+            .collect();
+
+        let client = certs.client(Some(TOKEN));
+        Self {
+            certs,
+            coordinators,
+            coordinator_urls,
+            volumes,
+            client,
+            dir,
+        }
+    }
+
+    /// The URL of `path`, which starts with `/`, on coordinator `index`.
+    pub fn url(&self, index: usize, path: &str) -> String {
+        format!("{}{}", self.coordinator_urls[index], path)
+    }
+
+    /// The body of `GET /admin/status` on coordinator `index`, if it answers
+    /// within a second.
+    pub async fn status(&self, index: usize) -> Option<Value> {
+        let response = self
+            .client
+            .get(self.url(index, "/admin/status"))
+            .timeout(Duration::from_secs(1))
+            .send()
+            .await
+            .ok()?;
+        serde_json::from_str(&response.text().await.ok()?).ok()
+    }
+
+    /// The coordinators that answer and say they are the leader.
+    pub async fn leaders(&self) -> Vec<usize> {
+        let mut leaders = Vec::new();
+        for index in 0..self.coordinators.len() {
+            if let Some(status) = self.status(index).await
+                && status["is_leader"] == Value::Bool(true)
+            {
+                leaders.push(index);
+            }
+        }
+        leaders
+    }
+
+    /// Waits until one coordinator is the leader and sees `volumes` live
+    /// volumes, and returns it.
+    pub async fn wait_leader(&self, volumes: u64) -> usize {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            for index in self.leaders().await {
+                let status = self.status(index).await;
+                if status.and_then(|s| s["nb_volumes"].as_u64()) == Some(volumes) {
+                    return index;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no leader with {} volumes; logs:\n{}",
+                volumes,
+                self.coordinators
+                    .iter()
+                    .map(Process::log)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 }
