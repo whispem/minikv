@@ -11,12 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tests/linearizability.rs`: clients put, get and delete keys on 3 coordinators while the leader is killed or frozen with SIGSTOP, a follower is killed and a volume is killed; a checker verifies, key by key, that the history is linearizable.
 - `fuzz/`: five cargo-fuzz targets, `raft_storage`, `raft_command`, `wal`, `volume_store` and `client_input`, and `make fuzz`, which runs each for 60 seconds. The CI runs them on every push, with nightly Rust.
 - `tests/crash.rs`: a coordinator, then a volume, is killed with SIGKILL three times while clients write; every acknowledged write must read back, and an unanswered one must read back whole or not at all.
 - `minikv certs` creates a certificate authority and a certificate for each node; run again with the same directory, it signs new certificates with the existing CA.
 
 ### Changed
 
+- **BREAKING:** `DELETE /:key` and `DELETE /s3/:bucket/:key` answer `204` whether or not the key existed, and `minikv delete` of a missing key succeeds. Before, two concurrent deletes of the same key could both answer that they removed it, and a coordinator just elected could answer `404` for a key that existed. `DELETE /:key` answered `200` with a message.
 - **BREAKING:** a key must be 1 to 1024 bytes long, without control characters (for S3, the bucket, `/` and the key together); any other gets `400`. Before, keys had no limit.
 - **BREAKING:** the Raft log, the Raft state and the metadata are encoded with postcard instead of bincode, which is no longer maintained (RUSTSEC-2025-0141). The Raft files start with a magic number and a format version, the Raft state carries a CRC32, and the metadata store records its version. A coordinator directory written by 2.x is refused at startup, with an error that says so.
 - A record of the Raft log or of the WAL that is unreadable before the end of the file stops the node at startup, with the file and the offset in the error. Before, the rest of the file was dropped without notice, with the entries that a majority may have acknowledged. A record cut short at the end of the file, or followed only by zeros, is still dropped as a write that a crash interrupted.

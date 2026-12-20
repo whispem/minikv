@@ -148,6 +148,12 @@ minikv reads no configuration file. Every option can also come from the `MINIKV_
 - `tests/crash.rs` kills a coordinator, then a volume, with SIGKILL while clients write, three times each, and checks that every acknowledged write reads back.
 - minikv 3.0.0 does not read the Raft and metadata files of minikv 2.x, which used bincode: a 2.x coordinator directory is refused with an error that says so.
 
+### Consistency
+
+- Writes go through the leader and are acknowledged once committed by a majority. Reads on any coordinator wait until it has applied everything the leader had committed when the read arrived (ReadIndex).
+- `DELETE` answers `204` whether or not the key existed: two deletes of the same key can run at once, and both succeed.
+- `tests/linearizability.rs` runs 3 coordinators and 3 volumes for 40 seconds. Six clients put, get and delete four keys, while the test kills the leader with SIGKILL, freezes it with SIGSTOP and wakes it, kills a follower and kills a volume, in turn. A checker then searches, key by key, for an order of the operations that a single copy of the key would give and that respects their real-time order. A write without a clear answer may have taken effect or not. The faults are process faults only: the network between the nodes is never cut.
+
 ## Core Features
 
 Distribution and consistency:
