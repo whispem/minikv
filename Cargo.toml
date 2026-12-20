@@ -38,10 +38,8 @@ anyhow = "1.0"
 # Logs.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-# Command-line parsing.
-clap = { version = "4", features = ["derive"] }
-# Configuration file and MINIKV_ environment variables.
-config = { version = "0.15.19", default-features = false, features = ["toml"] }
+# Command line, and the MINIKV_ environment variables of its options.
+clap = { version = "4", features = ["derive", "env"] }
 # Encoding of keys in URLs and file names.
 percent-encoding = "2.3"
 # Raft election timeouts, and S3 upload ids.
@@ -56,16 +54,8 @@ tonic-build = "0.12"
 tempfile = "3.10"
 
 [[bin]]
-name = "minikv-coord"
-path = "src/bin/coord.rs"
-
-[[bin]]
-name = "minikv-volume"
-path = "src/bin/volume.rs"
-
-[[bin]]
 name = "minikv"
-path = "src/bin/cli.rs"
+path = "src/main.rs"
 
 [profile.release]
 opt-level = 3

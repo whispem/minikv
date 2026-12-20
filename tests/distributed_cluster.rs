@@ -8,8 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const COORD_BIN: &str = env!("CARGO_BIN_EXE_minikv-coord");
-const VOLUME_BIN: &str = env!("CARGO_BIN_EXE_minikv-volume");
+const BIN: &str = env!("CARGO_BIN_EXE_minikv");
 
 static USED_PORTS: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
 
@@ -44,7 +43,13 @@ impl Node {
             .open(&self.log)
             .unwrap();
         let log_err = log.try_clone().unwrap();
-        let child = Command::new(self.binary)
+        let mut command = Command::new(self.binary);
+        for (key, _) in std::env::vars() {
+            if key.starts_with("MINIKV_") {
+                command.env_remove(key);
+            }
+        }
+        let child = command
             .args(&self.args)
             .current_dir(root)
             .env("RUST_LOG", "info")
@@ -120,9 +125,9 @@ impl Cluster {
                 .collect();
             let mut node = Node {
                 name: format!("coord-{}", i),
-                binary: COORD_BIN,
+                binary: BIN,
                 args: vec![
-                    "serve".into(),
+                    "coordinator".into(),
                     "--id".into(),
                     format!("coord-{}", i),
                     "--bind".into(),
@@ -150,9 +155,9 @@ impl Cluster {
             let dir = root.join(format!("vol-{}", i));
             let mut node = Node {
                 name: format!("vol-{}", i),
-                binary: VOLUME_BIN,
+                binary: BIN,
                 args: vec![
-                    "serve".into(),
+                    "volume".into(),
                     "--id".into(),
                     format!("vol-{}", i),
                     "--bind".into(),

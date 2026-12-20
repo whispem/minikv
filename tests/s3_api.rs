@@ -25,7 +25,7 @@ fn resolve_bin(var_names: &[&str]) -> Option<String> {
 }
 
 fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String) {
-    let coord_bin = resolve_bin(&["CARGO_BIN_EXE_minikv-coord", "CARGO_BIN_EXE_minikv_coord"])
+    let coord_bin = resolve_bin(&["CARGO_BIN_EXE_minikv"])
         .expect("Coordinator binary env var not set by cargo test");
     let coord_data = format!("coord-s3-data-{}", test_id);
     let _ = fs::remove_dir_all(&coord_data);
@@ -33,7 +33,7 @@ fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String)
 
     let mut cmd = Command::new(coord_bin);
     cmd.args([
-        "serve",
+        "coordinator",
         "--id",
         &format!("coord-s3-{}", test_id),
         "--bind",
@@ -61,7 +61,8 @@ fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String)
     cmd.stderr(Stdio::from(log_err));
 
     (
-        cmd.spawn().expect("Failed to launch minikv-coord server"),
+        cmd.spawn()
+            .expect("Failed to launch the minikv coordinator"),
         coord_data,
     )
 }
@@ -72,7 +73,7 @@ fn start_volume(
     coord_http_port: u16,
     test_id: &str,
 ) -> (Child, String, String) {
-    let volume_bin = resolve_bin(&["CARGO_BIN_EXE_minikv-volume", "CARGO_BIN_EXE_minikv_volume"])
+    let volume_bin = resolve_bin(&["CARGO_BIN_EXE_minikv"])
         .expect("Volume binary env var not set by cargo test");
     let vol_data = format!("vol-s3-data-{}", test_id);
     let vol_wal = format!("vol-s3-wal-{}", test_id);
@@ -83,7 +84,7 @@ fn start_volume(
 
     let mut cmd = Command::new(volume_bin);
     cmd.args([
-        "serve",
+        "volume",
         "--id",
         &format!("vol-s3-{}", test_id),
         "--bind",
@@ -113,7 +114,7 @@ fn start_volume(
     cmd.stderr(Stdio::from(log_err));
 
     (
-        cmd.spawn().expect("Failed to launch minikv-volume server"),
+        cmd.spawn().expect("Failed to launch the minikv volume"),
         vol_data,
         vol_wal,
     )
@@ -142,8 +143,8 @@ async fn wait_for_endpoint(childs: &mut [&mut Child], url: &str) {
 
 #[tokio::test]
 async fn test_s3_put_get() {
-    if resolve_bin(&["CARGO_BIN_EXE_minikv-coord", "CARGO_BIN_EXE_minikv_coord"]).is_none()
-        || resolve_bin(&["CARGO_BIN_EXE_minikv-volume", "CARGO_BIN_EXE_minikv_volume"]).is_none()
+    if resolve_bin(&["CARGO_BIN_EXE_minikv"]).is_none()
+        || resolve_bin(&["CARGO_BIN_EXE_minikv"]).is_none()
     {
         eprintln!("Skipping test_s3_put_get: required binary env vars are not set");
         return;

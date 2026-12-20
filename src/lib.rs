@@ -38,7 +38,7 @@
 //!
 //! ### Start a coordinator
 //! ```bash
-//! minikv-coord serve \
+//! minikv coordinator \
 //!   --id coord-1 \
 //!   --bind 0.0.0.0:8000 \
 //!   --grpc 0.0.0.0:8001 \
@@ -46,11 +46,13 @@
 //!   --peers coord-2:8001,coord-3:8001
 //! ```
 //!
-//! `--peers` lists the gRPC addresses of the other coordinators.
+//! `--peers` lists the gRPC addresses of the other coordinators. Every option
+//! can also come from the `MINIKV_*` variable named after it (`MINIKV_ID`,
+//! `MINIKV_PEERS`); minikv reads no configuration file.
 //!
 //! ### Start a volume server
 //! ```bash
-//! minikv-volume serve \
+//! minikv volume \
 //!   --id vol-1 \
 //!   --bind 0.0.0.0:6000 \
 //!   --grpc 0.0.0.0:6001 \
@@ -77,13 +79,14 @@
 //! minikv delete my-key
 //! ```
 //!
-//! The CLI uses `http://localhost:8000` when `--coordinator` is not given.
+//! The CLI uses `MINIKV_COORDINATOR`, then `http://localhost:8000`, when
+//! `--coordinator` is not given.
 
 pub mod common;
 pub mod coordinator;
 pub mod volume;
 
-pub use common::{Config, Error, Result};
+pub use common::{Error, Result};
 pub use coordinator::Coordinator;
 pub use volume::VolumeServer;
 

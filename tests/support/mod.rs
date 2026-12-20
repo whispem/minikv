@@ -15,9 +15,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const COORD_BIN: &str = env!("CARGO_BIN_EXE_minikv-coord");
-pub const VOLUME_BIN: &str = env!("CARGO_BIN_EXE_minikv-volume");
-pub const CLI_BIN: &str = env!("CARGO_BIN_EXE_minikv");
+pub const BIN: &str = env!("CARGO_BIN_EXE_minikv");
 
 static USED_PORTS: Mutex<Option<HashSet<u16>>> = Mutex::new(None);
 
@@ -39,11 +37,27 @@ pub fn free_port() -> u16 {
 ///
 /// `RUST_BACKTRACE` is set, as in CI, to check that errors stay short.
 pub fn cli(args: &[&str]) -> Output {
-    Command::new(CLI_BIN)
-        .args(args)
-        .env("RUST_BACKTRACE", "1")
-        .output()
-        .expect("cannot run the minikv CLI")
+    cli_with_env(args, &[])
+}
+
+/// Keeps the `MINIKV_*` variables of the test environment away from the
+/// `minikv` processes, since each option reads one.
+pub fn remove_minikv_env(command: &mut Command) {
+    for (key, _) in std::env::vars() {
+        if key.starts_with("MINIKV_") {
+            command.env_remove(key);
+        }
+    }
+}
+
+/// Runs the `minikv` binary with `args` and the `MINIKV_*` variables of
+/// `env` only.
+pub fn cli_with_env(args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(BIN);
+    remove_minikv_env(&mut command);
+    command.args(args).env("RUST_BACKTRACE", "1");
+    command.envs(env.iter().copied());
+    command.output().expect("cannot run the minikv binary")
 }
 
 /// The body of an HTTP answer, decoded as JSON.
@@ -101,7 +115,9 @@ impl Process {
             .open(&self.log)
             .unwrap();
         let log_err = log.try_clone().unwrap();
-        let child = Command::new(self.binary)
+        let mut command = Command::new(self.binary);
+        remove_minikv_env(&mut command);
+        let child = command
             .args(&self.args)
             .current_dir(&self.dir)
             .env("RUST_LOG", "info")
@@ -173,9 +189,9 @@ impl Cluster {
         let url = format!("http://127.0.0.1:{}", http);
         let coordinator = Process::start(
             "coord",
-            COORD_BIN,
+            BIN,
             vec![
-                "serve".into(),
+                "coordinator".into(),
                 "--id".into(),
                 "coord".into(),
                 "--bind".into(),
@@ -198,9 +214,9 @@ impl Cluster {
             let data = dir.path().join(&name);
             volumes.push(Process::start(
                 &name,
-                VOLUME_BIN,
+                BIN,
                 vec![
-                    "serve".into(),
+                    "volume".into(),
                     "--id".into(),
                     name.clone(),
                     "--bind".into(),
