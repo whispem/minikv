@@ -15,14 +15,13 @@ fn get_free_port() -> u16 {
 }
 
 fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String) {
-    let coord_bin =
-        std::env::var("CARGO_BIN_EXE_minikv-coord").expect("CARGO_BIN_EXE_minikv-coord not set");
+    let coord_bin = std::env::var("CARGO_BIN_EXE_minikv").expect("CARGO_BIN_EXE_minikv not set");
     let coord_data = format!("coord-s3extra-data-{}", test_id);
     let _ = fs::remove_dir_all(&coord_data);
     let _ = fs::create_dir_all(&coord_data);
     let mut cmd = Command::new(coord_bin);
     cmd.args([
-        "serve",
+        "coordinator",
         "--id",
         &format!("coord-s3extra-{}", test_id),
         "--bind",
@@ -48,7 +47,8 @@ fn start_coord(http_port: u16, grpc_port: u16, test_id: &str) -> (Child, String)
     cmd.stdout(Stdio::from(log));
     cmd.stderr(Stdio::from(log_err));
     (
-        cmd.spawn().expect("Failed to launch minikv-coord server"),
+        cmd.spawn()
+            .expect("Failed to launch the minikv coordinator"),
         coord_data,
     )
 }
@@ -59,8 +59,7 @@ fn start_volume(
     coord_http_port: u16,
     test_id: &str,
 ) -> (Child, String, String) {
-    let volume_bin =
-        std::env::var("CARGO_BIN_EXE_minikv-volume").expect("CARGO_BIN_EXE_minikv-volume not set");
+    let volume_bin = std::env::var("CARGO_BIN_EXE_minikv").expect("CARGO_BIN_EXE_minikv not set");
     let vol_data = format!("vol-s3extra-data-{}", test_id);
     let vol_wal = format!("vol-s3extra-wal-{}", test_id);
     let _ = fs::remove_dir_all(&vol_data);
@@ -69,7 +68,7 @@ fn start_volume(
     let _ = fs::create_dir_all(&vol_wal);
     let mut cmd = Command::new(volume_bin);
     cmd.args([
-        "serve",
+        "volume",
         "--id",
         &format!("vol-s3extra-{}", test_id),
         "--bind",
@@ -97,7 +96,7 @@ fn start_volume(
     cmd.env("RUST_LOG", "debug");
     cmd.env("RUST_BACKTRACE", "1");
     (
-        cmd.spawn().expect("Failed to launch minikv-volume server"),
+        cmd.spawn().expect("Failed to launch the minikv volume"),
         vol_data,
         vol_wal,
     )
@@ -125,8 +124,7 @@ async fn wait_for_endpoint(childs: &mut [&mut Child], url: &str) {
 }
 
 fn binaries_available() -> bool {
-    std::env::var("CARGO_BIN_EXE_minikv-coord").is_ok()
-        && std::env::var("CARGO_BIN_EXE_minikv-volume").is_ok()
+    std::env::var("CARGO_BIN_EXE_minikv").is_ok()
 }
 
 #[tokio::test]

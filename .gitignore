@@ -34,17 +34,13 @@ coord-s3extra-*.log
 vol-s3extra-*.log
 config-*.toml
 
-# Local configuration of minikv-coord (see config.toml.example)
-/config.toml
-/config.local.toml
-
 # Ignore all log files
 *.log
 
 # Ignore macOS system files
 .DS_Store
 
-# Local cluster data (make serve, make run-volume)
+# Local cluster data (make serve)
 /data/
 /vol*-data/
 /vol*-wal/

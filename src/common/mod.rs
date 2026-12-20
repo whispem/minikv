@@ -5,7 +5,7 @@ pub mod metrics;
 pub mod raft;
 pub mod utils;
 
-pub use config::{Config, CoordinatorConfig, NodeRole, RuntimeConfig, VolumeConfig, WalSyncPolicy};
+pub use config::{CoordinatorConfig, WalSyncPolicy};
 pub use error::{Error, Result};
 pub use hash::{Blake3Hasher, blake3_hash, hrw_hash, select_replicas};
 pub use metrics::{Counter, Gauge, Histogram, METRICS, MetricsRegistry};
