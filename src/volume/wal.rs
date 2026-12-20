@@ -106,7 +106,7 @@ impl Wal {
         while offset < length {
             match Self::read_entry(&mut reader, offset) {
                 Ok((entry, end)) => {
-                    next_sequence = next_sequence.max(entry.sequence + 1);
+                    next_sequence = next_sequence.max(entry.sequence.saturating_add(1));
                     offset = end;
                 }
                 Err(ReadStop::CutShort) => return Ok((offset, next_sequence)),
@@ -164,7 +164,29 @@ impl Wal {
                 self.path.display()
             )));
         }
+        // The bounds of read_entry: an entry it would refuse must not be
+        // written. Checked before writing, so that a refusal does not fail the
+        // WAL.
+        if key.len() > MAX_KEY_LEN {
+            return Err(Error::Wal(format!(
+                "key of {} bytes is too long",
+                key.len()
+            )));
+        }
+        let val_len = value.map_or(0, <[u8]>::len);
+        if val_len > MAX_VALUE_BYTES {
+            return Err(Error::Wal(format!(
+                "value of {} bytes is too large",
+                val_len
+            )));
+        }
         let sequence = self.next_sequence;
+        let Some(next_sequence) = sequence.checked_add(1) else {
+            return Err(Error::Wal(format!(
+                "{}: no sequence number left",
+                self.path.display()
+            )));
+        };
         let result = self.write_entry(sequence, op, key, value).and_then(|()| {
             self.writer.flush()?;
             self.writer.get_ref().sync_all()?;
@@ -174,7 +196,7 @@ impl Wal {
             self.failed = true;
             return Err(e);
         }
-        self.next_sequence += 1;
+        self.next_sequence = next_sequence;
         Ok(sequence)
     }
 
@@ -187,10 +209,9 @@ impl Wal {
     ) -> Result<()> {
         let key_bytes = key.as_bytes();
         let val_bytes = value.unwrap_or(&[]);
-        let key_len = u32::try_from(key_bytes.len())
-            .map_err(|_| Error::Wal(format!("key of {} bytes is too long", key_bytes.len())))?;
-        let val_len = u32::try_from(val_bytes.len())
-            .map_err(|_| Error::Wal(format!("value of {} bytes is too large", val_bytes.len())))?;
+        // Both fit: append checked them against MAX_KEY_LEN and MAX_VALUE_BYTES.
+        let key_len = key_bytes.len() as u32;
+        let val_len = val_bytes.len() as u32;
 
         let mut entry =
             Vec::with_capacity(ENTRY_HEADER as usize + key_bytes.len() + val_bytes.len() + 4);
@@ -470,5 +491,30 @@ mod tests {
             error
         );
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_key_too_long_to_read_back_is_refused_without_failing_the_wal() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("wal.log");
+        let mut wal = Wal::open(&path).unwrap();
+        assert!(wal.append_put(&"k".repeat(MAX_KEY_LEN + 1), b"v").is_err());
+        wal.append_put("k", b"v").unwrap();
+        drop(wal);
+        assert_eq!(replayed(&path), vec![0]);
+    }
+
+    #[test]
+    fn an_entry_with_the_last_sequence_number_does_not_panic() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("wal.log");
+        let mut wal = Wal::open(&path).unwrap();
+        wal.write_entry(u64::MAX, OP_PUT, "k", Some(b"v")).unwrap();
+        wal.sync().unwrap();
+        drop(wal);
+
+        let mut wal = Wal::open(&path).unwrap();
+        assert!(wal.append_put("k", b"w").is_err());
+        assert_eq!(replayed(&path), vec![u64::MAX]);
     }
 }
