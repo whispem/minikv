@@ -92,7 +92,6 @@ Build and run a local cluster of 3 coordinators and 3 volumes:
 ```bash
 git clone https://github.com/whispem/minikv.git
 cd minikv
-make build
 make serve
 ```
 
@@ -156,13 +155,6 @@ Runbooks:
 
 - Release process, as run for v2.0.0: `docs/release-engineering-v2.0.0.md`
 
-Preflight commands:
-
-```bash
-make release-preflight
-make release-preflight-full
-```
-
 ## Roadmap
 
 v2.1.0:
@@ -196,12 +188,7 @@ Future:
 
 ## Development
 
-```bash
-make build
-make test
-make fmt
-make clippy
-```
+`make check` runs the checks of the CI: formatting, clippy, rustdoc and the tests, with `--locked`.
 
 End-to-end cluster test (3 coordinators, 3 volumes, leader failover):
 
@@ -222,7 +209,7 @@ docs/           # runbooks and release engineering docs
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for coding, testing, and PR workflow.
+Bug reports and questions are welcome. Pull requests of code are not accepted. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
