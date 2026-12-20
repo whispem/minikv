@@ -1,3 +1,7 @@
+# Before `docker compose up`: create the certificates in ./certs and set the
+# token, for example:
+#   minikv certs --out ./certs coord-1 coord-2 coord-3 volume-1 volume-2 volume-3
+#   export MINIKV_TOKEN=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
 services:
   # Three coordinators elect a Raft leader among themselves.
   coord-1:
@@ -11,6 +15,10 @@ services:
       - "8001:8001"  # gRPC internal
     environment:
       - MINIKV_ID=coord-1
+      - MINIKV_TLS_CERT=/certs/coord-1.pem
+      - MINIKV_TLS_KEY=/certs/coord-1-key.pem
+      - MINIKV_TLS_CA=/certs/ca.pem
+      - MINIKV_TOKEN=${MINIKV_TOKEN:?set MINIKV_TOKEN}
       - MINIKV_BIND=0.0.0.0:8000
       - MINIKV_GRPC=0.0.0.0:8001
       - MINIKV_DB=/data/coord
@@ -18,11 +26,12 @@ services:
       - MINIKV_REPLICAS=3
     volumes:
       - coord1-data:/data
+      - ./certs:/certs:ro
     networks:
       - minikv-net
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health/live"]
+      test: ["CMD", "curl", "-f", "--cacert", "/certs/ca.pem", "https://localhost:8000/health/live"]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -38,6 +47,10 @@ services:
       - "8003:8001"
     environment:
       - MINIKV_ID=coord-2
+      - MINIKV_TLS_CERT=/certs/coord-2.pem
+      - MINIKV_TLS_KEY=/certs/coord-2-key.pem
+      - MINIKV_TLS_CA=/certs/ca.pem
+      - MINIKV_TOKEN=${MINIKV_TOKEN:?set MINIKV_TOKEN}
       - MINIKV_BIND=0.0.0.0:8000
       - MINIKV_GRPC=0.0.0.0:8001
       - MINIKV_DB=/data/coord
@@ -45,11 +58,12 @@ services:
       - MINIKV_REPLICAS=3
     volumes:
       - coord2-data:/data
+      - ./certs:/certs:ro
     networks:
       - minikv-net
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health/live"]
+      test: ["CMD", "curl", "-f", "--cacert", "/certs/ca.pem", "https://localhost:8000/health/live"]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -65,6 +79,10 @@ services:
       - "8005:8001"
     environment:
       - MINIKV_ID=coord-3
+      - MINIKV_TLS_CERT=/certs/coord-3.pem
+      - MINIKV_TLS_KEY=/certs/coord-3-key.pem
+      - MINIKV_TLS_CA=/certs/ca.pem
+      - MINIKV_TOKEN=${MINIKV_TOKEN:?set MINIKV_TOKEN}
       - MINIKV_BIND=0.0.0.0:8000
       - MINIKV_GRPC=0.0.0.0:8001
       - MINIKV_DB=/data/coord
@@ -72,11 +90,12 @@ services:
       - MINIKV_REPLICAS=3
     volumes:
       - coord3-data:/data
+      - ./certs:/certs:ro
     networks:
       - minikv-net
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health/live"]
+      test: ["CMD", "curl", "-f", "--cacert", "/certs/ca.pem", "https://localhost:8000/health/live"]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -93,21 +112,26 @@ services:
       - "6001:6001"  # gRPC internal
     environment:
       - MINIKV_ID=vol-1
+      - MINIKV_TLS_CERT=/certs/volume-1.pem
+      - MINIKV_TLS_KEY=/certs/volume-1-key.pem
+      - MINIKV_TLS_CA=/certs/ca.pem
+      - MINIKV_TOKEN=${MINIKV_TOKEN:?set MINIKV_TOKEN}
       - MINIKV_BIND=0.0.0.0:6000
       - MINIKV_GRPC=0.0.0.0:6001
       - MINIKV_DATA=/data/blobs
       - MINIKV_WAL=/data/wal
-      - MINIKV_COORDINATORS=http://coord-1:8000,http://coord-2:8000,http://coord-3:8000
-      - MINIKV_ADVERTISE=http://volume-1:6001
+      - MINIKV_COORDINATORS=https://coord-1:8000,https://coord-2:8000,https://coord-3:8000
+      - MINIKV_ADVERTISE=https://volume-1:6001
     volumes:
       - vol1-data:/data
+      - ./certs:/certs:ro
     networks:
       - minikv-net
     restart: unless-stopped
     depends_on:
       - coord-1
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6000/health"]
+      test: ["CMD", "curl", "-f", "--cacert", "/certs/ca.pem", "https://localhost:6000/health"]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -124,21 +148,26 @@ services:
       - "6003:6001"
     environment:
       - MINIKV_ID=vol-2
+      - MINIKV_TLS_CERT=/certs/volume-2.pem
+      - MINIKV_TLS_KEY=/certs/volume-2-key.pem
+      - MINIKV_TLS_CA=/certs/ca.pem
+      - MINIKV_TOKEN=${MINIKV_TOKEN:?set MINIKV_TOKEN}
       - MINIKV_BIND=0.0.0.0:6000
       - MINIKV_GRPC=0.0.0.0:6001
       - MINIKV_DATA=/data/blobs
       - MINIKV_WAL=/data/wal
-      - MINIKV_COORDINATORS=http://coord-1:8000,http://coord-2:8000,http://coord-3:8000
-      - MINIKV_ADVERTISE=http://volume-2:6001
+      - MINIKV_COORDINATORS=https://coord-1:8000,https://coord-2:8000,https://coord-3:8000
+      - MINIKV_ADVERTISE=https://volume-2:6001
     volumes:
       - vol2-data:/data
+      - ./certs:/certs:ro
     networks:
       - minikv-net
     restart: unless-stopped
     depends_on:
       - coord-1
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6000/health"]
+      test: ["CMD", "curl", "-f", "--cacert", "/certs/ca.pem", "https://localhost:6000/health"]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -155,21 +184,26 @@ services:
       - "6005:6001"
     environment:
       - MINIKV_ID=vol-3
+      - MINIKV_TLS_CERT=/certs/volume-3.pem
+      - MINIKV_TLS_KEY=/certs/volume-3-key.pem
+      - MINIKV_TLS_CA=/certs/ca.pem
+      - MINIKV_TOKEN=${MINIKV_TOKEN:?set MINIKV_TOKEN}
       - MINIKV_BIND=0.0.0.0:6000
       - MINIKV_GRPC=0.0.0.0:6001
       - MINIKV_DATA=/data/blobs
       - MINIKV_WAL=/data/wal
-      - MINIKV_COORDINATORS=http://coord-1:8000,http://coord-2:8000,http://coord-3:8000
-      - MINIKV_ADVERTISE=http://volume-3:6001
+      - MINIKV_COORDINATORS=https://coord-1:8000,https://coord-2:8000,https://coord-3:8000
+      - MINIKV_ADVERTISE=https://volume-3:6001
     volumes:
       - vol3-data:/data
+      - ./certs:/certs:ro
     networks:
       - minikv-net
     restart: unless-stopped
     depends_on:
       - coord-1
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6000/health"]
+      test: ["CMD", "curl", "-f", "--cacert", "/certs/ca.pem", "https://localhost:6000/health"]
       interval: 10s
       timeout: 3s
       retries: 3
