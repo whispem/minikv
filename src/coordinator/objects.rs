@@ -1,5 +1,5 @@
 use crate::common::sync::lock;
-use crate::common::{NodeState, blake3_hash};
+use crate::common::{NodeState, blake3_hash, validate_key};
 use crate::coordinator::metadata::{KeyMetadata, KeyState, MetadataStore, VolumeMetadata};
 use crate::coordinator::placement::PlacementManager;
 use crate::coordinator::raft_node::{RaftNode, RaftRole};
@@ -19,6 +19,7 @@ const READ_ATTEMPTS: usize = 3;
 
 #[derive(Debug)]
 pub enum ObjectError {
+    InvalidKey(String),
     NotLeader(Option<String>),
     NotFound,
     NoVolumes,
@@ -38,6 +39,7 @@ impl std::fmt::Display for ObjectError {
                 )
             }
             ObjectError::NotLeader(None) => write!(f, "no leader is elected right now"),
+            ObjectError::InvalidKey(e) => write!(f, "invalid key: {}", e),
             ObjectError::NotFound => write!(f, "not found"),
             ObjectError::NoVolumes => write!(f, "no live volume"),
             ObjectError::Volume(e) => write!(f, "volume error: {}", e),
@@ -233,6 +235,7 @@ impl ObjectStore {
     }
 
     pub async fn put(&self, key: &str, data: Vec<u8>) -> Result<StoredObject, ObjectError> {
+        validate_key(key).map_err(ObjectError::InvalidKey)?;
         self.ensure_leader().await?;
         let live = self.wait_for_volumes().await;
         if live.is_empty() {
@@ -344,6 +347,7 @@ impl ObjectStore {
     }
 
     pub async fn get(&self, key: &str) -> Result<Vec<u8>, ObjectError> {
+        validate_key(key).map_err(ObjectError::InvalidKey)?;
         self.raft.read_barrier().await.map_err(consensus_error)?;
         let mut last_error = ObjectError::NotFound;
         for _ in 0..READ_ATTEMPTS {
@@ -404,6 +408,7 @@ impl ObjectStore {
     }
 
     pub async fn delete(&self, key: &str) -> Result<(), ObjectError> {
+        validate_key(key).map_err(ObjectError::InvalidKey)?;
         self.ensure_leader().await?;
         let meta = match self.metadata.get_key(key) {
             Ok(Some(meta)) => meta,

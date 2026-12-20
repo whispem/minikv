@@ -1,4 +1,5 @@
 //! What a node refuses: a request without the token, a body over the limit,
+//! a key over the limit,
 //! plain HTTP, a gRPC client without a certificate signed by the CA, and a
 //! start without TLS files or with a short token.
 
@@ -96,6 +97,41 @@ async fn a_value_over_the_limit_is_refused_with_413() {
         .await
         .unwrap();
     assert_eq!(read.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_over_the_limit_is_refused_with_400() {
+    let cluster = Cluster::start(1);
+    cluster.wait_ready(1).await;
+
+    let at_limit = format!("/{}", "k".repeat(minikv::common::MAX_KEY_BYTES));
+    let response = cluster
+        .client
+        .put(cluster.url(&at_limit))
+        .body("value")
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success(), "{}", response.status());
+
+    let over_limit = format!("/{}", "k".repeat(minikv::common::MAX_KEY_BYTES + 1));
+    let s3_over_limit = format!("/s3/bucket/{}", "k".repeat(minikv::common::MAX_KEY_BYTES));
+    for path in [&over_limit, &s3_over_limit] {
+        for method in [
+            reqwest::Method::PUT,
+            reqwest::Method::GET,
+            reqwest::Method::DELETE,
+        ] {
+            let response = cluster
+                .client
+                .request(method.clone(), cluster.url(path))
+                .body("value")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{}", method);
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

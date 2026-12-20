@@ -60,6 +60,7 @@ use tokio::sync::Semaphore;
 impl IntoResponse for ObjectError {
     fn into_response(self) -> Response {
         let status = match &self {
+            ObjectError::InvalidKey(_) => StatusCode::BAD_REQUEST,
             ObjectError::NotFound => StatusCode::NOT_FOUND,
             ObjectError::NotLeader(_) | ObjectError::NoVolumes | ObjectError::Consensus(_) => {
                 StatusCode::SERVICE_UNAVAILABLE
