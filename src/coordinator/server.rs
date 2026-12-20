@@ -33,10 +33,7 @@ impl Coordinator {
         // Starts the clock of `minikv_uptime_seconds`.
         once_cell::sync::Lazy::force(&crate::common::METRICS);
 
-        let placement = Arc::new(Mutex::new(PlacementManager::new(
-            self.config.num_shards,
-            self.config.replicas,
-        )));
+        let placement = Arc::new(Mutex::new(PlacementManager::new(self.config.replicas)));
 
         let raft = Arc::new(RaftNode::with_config(
             self.node_id.clone(),

@@ -83,7 +83,7 @@ If the leader goes down, the remaining coordinators elect a new one within about
 
 Each key is stored on the `replicas` live volumes that rank highest for it. The weight of a volume is the first 8 bytes of BLAKE3(key followed by the volume id), read as a little-endian integer; on a tie, the smaller volume id wins. The choice depends only on the key and on the set of live volumes, not on their order. When fewer volumes are live than `replicas`, the write goes to all of them, and the leader logs a warning. Reads do not recompute the placement: they use the replicas recorded in the key's metadata.
 
-There are no shards: the `num_shards` setting is reserved for the virtual shards planned for v2.2.0.
+There are no shards: the `num_shards` setting is ignored.
 
 ## Quick Start
 

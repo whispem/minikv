@@ -8,34 +8,20 @@
 //! of the volume list. Reads do not recompute it: they use the replicas
 //! recorded in the key metadata.
 //!
-//! There are no shards. `num_shards` is still accepted by
-//! [`PlacementManager::new`] and in the configuration, and is reserved for the
-//! virtual shards planned for v2.2.0. The shard methods below are not wired
-//! into placement.
+//! There are no shards.
 
-#[allow(deprecated)]
-use crate::common::ConsistentHashRing;
-use crate::common::{Result, select_replicas, shard_key};
+use crate::common::{Result, select_replicas};
 use crate::coordinator::metadata::VolumeMetadata;
 
 /// Chooses the volumes that store a key, with HRW on the key.
 pub struct PlacementManager {
-    #[allow(deprecated)]
-    ring: ConsistentHashRing,
     replicas: usize,
-    num_shards: u64,
 }
 
 impl PlacementManager {
-    /// `replicas` is the replication factor. `num_shards` is reserved: it does
-    /// not change placement.
-    #[allow(deprecated)]
-    pub fn new(num_shards: u64, replicas: usize) -> Self {
-        Self {
-            ring: ConsistentHashRing::new(num_shards),
-            replicas,
-            num_shards,
-        }
+    /// `replicas` is the replication factor.
+    pub fn new(replicas: usize) -> Self {
+        Self { replicas }
     }
 
     /// The first `replicas` healthy volumes that HRW ranks for `key`. Fails
@@ -86,45 +72,6 @@ impl PlacementManager {
             .collect();
         select_replicas(key, &healthy, self.replicas.min(healthy.len()))
     }
-
-    /// The shard of `key` among `num_shards`. Placement does not use it.
-    #[deprecated(
-        since = "2.0.1",
-        note = "not wired into placement, which uses HRW on the key; \
-                virtual shards are planned for v2.2.0"
-    )]
-    pub fn get_shard(&self, key: &str) -> u64 {
-        shard_key(key, self.num_shards)
-    }
-
-    /// Fills an internal shard table that nothing reads. No data moves.
-    #[deprecated(
-        since = "2.0.1",
-        note = "moves nothing: it fills a shard table that placement never reads; \
-                rebalancing is planned for v2.2.0"
-    )]
-    #[allow(deprecated)]
-    pub fn rebalance(&mut self, volumes: &[VolumeMetadata]) {
-        let available: Vec<String> = volumes
-            .iter()
-            .filter(|v| v.state.is_healthy())
-            .map(|v| v.volume_id.clone())
-            .collect();
-
-        self.ring.rebalance(&available, self.replicas);
-    }
-
-    /// The volumes of `shard` in the internal shard table, which only
-    /// [`rebalance`](Self::rebalance) fills.
-    #[deprecated(
-        since = "2.0.1",
-        note = "not wired into placement, which uses HRW on the key; \
-                virtual shards are planned for v2.2.0"
-    )]
-    #[allow(deprecated)]
-    pub fn get_shard_volumes(&self, shard: u64) -> Option<Vec<String>> {
-        self.ring.get_shard_nodes(shard).map(|nodes| nodes.to_vec())
-    }
 }
 
 #[cfg(test)]
@@ -148,7 +95,7 @@ mod tests {
 
     #[test]
     fn test_select_volumes() {
-        let manager = PlacementManager::new(256, 3);
+        let manager = PlacementManager::new(3);
 
         let volumes = vec![
             mock_volume("vol-1", NodeState::Alive),
@@ -163,7 +110,7 @@ mod tests {
 
     #[test]
     fn test_insufficient_replicas() {
-        let manager = PlacementManager::new(256, 3);
+        let manager = PlacementManager::new(3);
 
         let volumes = vec![
             mock_volume("vol-1", NodeState::Alive),
@@ -176,7 +123,7 @@ mod tests {
 
     #[test]
     fn test_select_available_degrades_to_live_volumes() {
-        let manager = PlacementManager::new(256, 3);
+        let manager = PlacementManager::new(3);
 
         let volumes = vec![
             mock_volume("vol-1", NodeState::Alive),
@@ -192,7 +139,7 @@ mod tests {
 
     #[test]
     fn test_no_healthy_volumes() {
-        let manager = PlacementManager::new(256, 3);
+        let manager = PlacementManager::new(3);
 
         let volumes = vec![
             mock_volume("vol-1", NodeState::Dead),
@@ -225,7 +172,7 @@ mod tests {
 
     #[test]
     fn placement_is_hrw_on_the_key_whatever_the_volume_order() {
-        let manager = PlacementManager::new(256, 3);
+        let manager = PlacementManager::new(3);
         let mut volumes = vec![
             mock_volume("vol-a", NodeState::Alive),
             mock_volume("vol-b", NodeState::Alive),
