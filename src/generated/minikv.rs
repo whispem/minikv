@@ -80,6 +80,49 @@ pub struct PingResponse {
     pub total_keys: u64,
     #[prost(uint64, tag = "4")]
     pub total_bytes: u64,
+    /// Bytes of the segment files.
+    #[prost(uint64, tag = "5")]
+    pub disk_bytes: u64,
+    /// Damage found in the segments when the volume started.
+    #[prost(string, repeated, tag = "6")]
+    pub damage: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct InventoryRequest {}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct InventoryItem {
+    #[prost(string, tag = "1")]
+    pub key: ::prost::alloc::string::String,
+    #[prost(uint64, tag = "2")]
+    pub size: u64,
+    /// Empty when the value could not be read; error then says why.
+    #[prost(string, tag = "3")]
+    pub blake3: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub error: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct SealRequest {}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SealResponse {
+    /// The segments to compact, oldest first.
+    #[prost(uint64, repeated, tag = "1")]
+    pub segments: ::prost::alloc::vec::Vec<u64>,
+}
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct CompactSegmentRequest {
+    #[prost(uint64, tag = "1")]
+    pub segment: u64,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CompactSegmentResponse {
+    #[prost(uint64, tag = "1")]
+    pub bytes_before: u64,
+    #[prost(uint64, tag = "2")]
+    pub bytes_after: u64,
+    /// Keys whose record could not be read, dropped from this volume.
+    #[prost(string, repeated, tag = "3")]
+    pub dropped: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct VoteRequest {
@@ -397,6 +440,77 @@ pub mod volume_internal_client {
                 .insert(GrpcMethod::new("minikv.VolumeInternal", "Ping"));
             self.inner.unary(req, path, codec).await
         }
+        /// Maintenance: the size and BLAKE3 of every blob, then compaction one
+        /// segment at a time, oldest first
+        pub async fn inventory(
+            &mut self,
+            request: impl tonic::IntoRequest<super::InventoryRequest>,
+        ) -> std::result::Result<
+            tonic::Response<tonic::codec::Streaming<super::InventoryItem>>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic::codec::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/minikv.VolumeInternal/Inventory",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("minikv.VolumeInternal", "Inventory"));
+            self.inner.server_streaming(req, path, codec).await
+        }
+        pub async fn seal(
+            &mut self,
+            request: impl tonic::IntoRequest<super::SealRequest>,
+        ) -> std::result::Result<tonic::Response<super::SealResponse>, tonic::Status> {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic::codec::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/minikv.VolumeInternal/Seal",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("minikv.VolumeInternal", "Seal"));
+            self.inner.unary(req, path, codec).await
+        }
+        pub async fn compact_segment(
+            &mut self,
+            request: impl tonic::IntoRequest<super::CompactSegmentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CompactSegmentResponse>,
+            tonic::Status,
+        > {
+            self.inner
+                .ready()
+                .await
+                .map_err(|e| {
+                    tonic::Status::unknown(
+                        format!("Service was not ready: {}", e.into()),
+                    )
+                })?;
+            let codec = tonic::codec::ProstCodec::default();
+            let path = http::uri::PathAndQuery::from_static(
+                "/minikv.VolumeInternal/CompactSegment",
+            );
+            let mut req = request.into_request();
+            req.extensions_mut()
+                .insert(GrpcMethod::new("minikv.VolumeInternal", "CompactSegment"));
+            self.inner.unary(req, path, codec).await
+        }
     }
 }
 /// Generated client implementations.
@@ -632,6 +746,29 @@ pub mod volume_internal_server {
             &self,
             request: tonic::Request<super::PingRequest>,
         ) -> std::result::Result<tonic::Response<super::PingResponse>, tonic::Status>;
+        /// Server streaming response type for the Inventory method.
+        type InventoryStream: tonic::codegen::tokio_stream::Stream<
+                Item = std::result::Result<super::InventoryItem, tonic::Status>,
+            >
+            + std::marker::Send
+            + 'static;
+        /// Maintenance: the size and BLAKE3 of every blob, then compaction one
+        /// segment at a time, oldest first
+        async fn inventory(
+            &self,
+            request: tonic::Request<super::InventoryRequest>,
+        ) -> std::result::Result<tonic::Response<Self::InventoryStream>, tonic::Status>;
+        async fn seal(
+            &self,
+            request: tonic::Request<super::SealRequest>,
+        ) -> std::result::Result<tonic::Response<super::SealResponse>, tonic::Status>;
+        async fn compact_segment(
+            &self,
+            request: tonic::Request<super::CompactSegmentRequest>,
+        ) -> std::result::Result<
+            tonic::Response<super::CompactSegmentResponse>,
+            tonic::Status,
+        >;
     }
     /// Internal volume service (coordinator → volume)
     #[derive(Debug)]
@@ -964,6 +1101,142 @@ pub mod volume_internal_server {
                     let inner = self.inner.clone();
                     let fut = async move {
                         let method = PingSvc(inner);
+                        let codec = tonic::codec::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/minikv.VolumeInternal/Inventory" => {
+                    #[allow(non_camel_case_types)]
+                    struct InventorySvc<T: VolumeInternal>(pub Arc<T>);
+                    impl<
+                        T: VolumeInternal,
+                    > tonic::server::ServerStreamingService<super::InventoryRequest>
+                    for InventorySvc<T> {
+                        type Response = super::InventoryItem;
+                        type ResponseStream = T::InventoryStream;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::ResponseStream>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::InventoryRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as VolumeInternal>::inventory(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = InventorySvc(inner);
+                        let codec = tonic::codec::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.server_streaming(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/minikv.VolumeInternal/Seal" => {
+                    #[allow(non_camel_case_types)]
+                    struct SealSvc<T: VolumeInternal>(pub Arc<T>);
+                    impl<
+                        T: VolumeInternal,
+                    > tonic::server::UnaryService<super::SealRequest> for SealSvc<T> {
+                        type Response = super::SealResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::SealRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as VolumeInternal>::seal(&inner, request).await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = SealSvc(inner);
+                        let codec = tonic::codec::ProstCodec::default();
+                        let mut grpc = tonic::server::Grpc::new(codec)
+                            .apply_compression_config(
+                                accept_compression_encodings,
+                                send_compression_encodings,
+                            )
+                            .apply_max_message_size_config(
+                                max_decoding_message_size,
+                                max_encoding_message_size,
+                            );
+                        let res = grpc.unary(method, req).await;
+                        Ok(res)
+                    };
+                    Box::pin(fut)
+                }
+                "/minikv.VolumeInternal/CompactSegment" => {
+                    #[allow(non_camel_case_types)]
+                    struct CompactSegmentSvc<T: VolumeInternal>(pub Arc<T>);
+                    impl<
+                        T: VolumeInternal,
+                    > tonic::server::UnaryService<super::CompactSegmentRequest>
+                    for CompactSegmentSvc<T> {
+                        type Response = super::CompactSegmentResponse;
+                        type Future = BoxFuture<
+                            tonic::Response<Self::Response>,
+                            tonic::Status,
+                        >;
+                        fn call(
+                            &mut self,
+                            request: tonic::Request<super::CompactSegmentRequest>,
+                        ) -> Self::Future {
+                            let inner = Arc::clone(&self.0);
+                            let fut = async move {
+                                <T as VolumeInternal>::compact_segment(&inner, request)
+                                    .await
+                            };
+                            Box::pin(fut)
+                        }
+                    }
+                    let accept_compression_encodings = self.accept_compression_encodings;
+                    let send_compression_encodings = self.send_compression_encodings;
+                    let max_decoding_message_size = self.max_decoding_message_size;
+                    let max_encoding_message_size = self.max_encoding_message_size;
+                    let inner = self.inner.clone();
+                    let fut = async move {
+                        let method = CompactSegmentSvc(inner);
                         let codec = tonic::codec::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

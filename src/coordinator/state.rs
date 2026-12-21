@@ -8,6 +8,14 @@ use std::sync::Arc;
 pub enum Command {
     PutKey(KeyMetadata),
     DeleteKey(String),
+    /// Moves the copies of a key, as long as its blob is still `blob_id`:
+    /// a repair must not undo a write that happened meanwhile.
+    SetReplicas {
+        key: String,
+        blob_id: String,
+        replicas: Vec<String>,
+        updated_at: u64,
+    },
 }
 
 impl Command {
@@ -32,6 +40,22 @@ pub fn apply(store: &MetadataStore, index: u64, term: u64, data: &[u8]) -> Resul
     match Command::decode(data)? {
         Command::PutKey(meta) => store.apply(KeyChange::Put(&meta), index, term),
         Command::DeleteKey(key) => store.apply(KeyChange::Delete(&key), index, term),
+        Command::SetReplicas {
+            key,
+            blob_id,
+            replicas,
+            updated_at,
+        } => match store.get_key(&key)? {
+            Some(meta) if meta.blob_id == blob_id => {
+                let meta = KeyMetadata {
+                    replicas,
+                    updated_at,
+                    ..meta
+                };
+                store.apply(KeyChange::Put(&meta), index, term)
+            }
+            _ => store.apply(KeyChange::Nothing, index, term),
+        },
     }
 }
 
@@ -89,17 +113,38 @@ mod tests {
         apply(&store, 2, 2, &[]).unwrap();
         assert!(store.get_key("photos/cat.png").unwrap().is_some());
 
+        let move_to = |blob_id: &str| {
+            Command::SetReplicas {
+                key: "photos/cat.png".into(),
+                blob_id: blob_id.into(),
+                replicas: vec!["vol-9".into()],
+                updated_at: 9,
+            }
+            .encode()
+            .unwrap()
+        };
+        apply(&store, 3, 2, &move_to("photos/cat.png#0")).unwrap();
+        let unchanged = store.get_key("photos/cat.png").unwrap().unwrap();
+        assert_eq!(unchanged.replicas.len(), 2);
+        apply(&store, 4, 2, &move_to("photos/cat.png#1")).unwrap();
+        let moved = store.get_key("photos/cat.png").unwrap().unwrap();
+        assert_eq!(
+            (moved.replicas, moved.updated_at),
+            (vec!["vol-9".to_string()], 9)
+        );
+
         apply(
             &store,
-            3,
+            5,
             2,
             &Command::DeleteKey("photos/cat.png".to_string())
                 .encode()
                 .unwrap(),
         )
         .unwrap();
-        assert!(apply(&store, 4, 2, b"not a command").is_err());
+        apply(&store, 6, 2, &move_to("photos/cat.png#1")).unwrap();
         assert!(store.get_key("photos/cat.png").unwrap().is_none());
-        assert_eq!(store.applied().unwrap(), (3, 2));
+        assert!(apply(&store, 7, 2, b"not a command").is_err());
+        assert_eq!(store.applied().unwrap(), (6, 2));
     }
 }
