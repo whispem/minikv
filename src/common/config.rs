@@ -58,6 +58,9 @@ pub struct CoordinatorConfig {
     /// Interval between the heartbeats of the Raft leader, in milliseconds.
     pub heartbeat_interval_ms: u64,
 
+    /// Applied Raft entries after which the log is compacted.
+    pub snapshot_every: u64,
+
     /// Certificate, key and CA of the node.
     pub tls: NodeTls,
 
@@ -80,6 +83,7 @@ impl CoordinatorConfig {
             replicas: DEFAULT_REPLICAS,
             election_timeout_ms: ELECTION_TIMEOUT_MS,
             heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
+            snapshot_every: crate::coordinator::raft_node::SNAPSHOT_EVERY,
             tls,
             token,
             max_value_bytes: MAX_VALUE_BYTES,

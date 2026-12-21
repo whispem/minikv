@@ -13,6 +13,9 @@
 //! effect at any point after it was sent, or never. A read without an answer
 //! tells nothing and is left out.
 //!
+//! The coordinators compact their Raft log every 200 entries, so that
+//! snapshots are taken and installed during the faults.
+//!
 //! The faults are process faults: the test does not cut the network between
 //! the nodes, which needs root rights.
 
@@ -544,7 +547,14 @@ impl View {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn operations_stay_linearizable_under_process_faults() {
-    let cluster = RaftCluster::start(COORDINATORS, VOLUMES, REPLICAS);
+    // Frequent snapshots, so that coordinators compact their log, and
+    // install snapshots when they come back, while the faults go on.
+    let cluster = RaftCluster::start_with(
+        COORDINATORS,
+        VOLUMES,
+        REPLICAS,
+        &["--snapshot-every", "200"],
+    );
     cluster.wait_leader(VOLUMES as u64).await;
     let (client, urls) = (cluster.client.clone(), cluster.coordinator_urls.clone());
     let cluster = Arc::new(Mutex::new(cluster));
@@ -612,6 +622,23 @@ async fn operations_stay_linearizable_under_process_faults() {
         faults, counts.ok, counts.unknown, counts.not_applied, counts.failed_reads
     );
     assert!(faults.len() >= 8, "only {} faults injected", faults.len());
+    let logs: Vec<String> = cluster
+        .lock()
+        .unwrap()
+        .coordinators
+        .iter()
+        .map(support::Process::log)
+        .collect();
+    let installed = logs
+        .iter()
+        .map(|log| log.matches("installed a snapshot").count())
+        .sum::<usize>();
+    eprintln!("snapshots installed: {}", installed);
+    assert!(
+        logs.iter()
+            .all(|log| log.contains("compacted its Raft log")),
+        "a coordinator never compacted its log"
+    );
     assert!(counts.ok >= 200, "only {} operations answered", counts.ok);
 
     let ops = std::mem::take(&mut *history.ops.lock().unwrap());

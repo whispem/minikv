@@ -137,6 +137,46 @@ pub struct AppendResponse {
     pub conflict_index: u64,
 }
 
+/// One part of a snapshot, from the leader.
+#[derive(Debug, Clone)]
+pub struct SnapshotChunk {
+    pub term: u64,
+    pub leader_id: String,
+    pub last_index: u64,
+    pub last_term: u64,
+    pub offset: u64,
+    pub data: Vec<u8>,
+    pub done: bool,
+}
+
+impl From<&SnapshotChunk> for crate::proto::SnapshotChunk {
+    fn from(chunk: &SnapshotChunk) -> Self {
+        Self {
+            term: chunk.term,
+            leader_id: chunk.leader_id.clone(),
+            last_index: chunk.last_index,
+            last_term: chunk.last_term,
+            offset: chunk.offset,
+            data: chunk.data.clone(),
+            done: chunk.done,
+        }
+    }
+}
+
+impl From<crate::proto::SnapshotChunk> for SnapshotChunk {
+    fn from(chunk: crate::proto::SnapshotChunk) -> Self {
+        Self {
+            term: chunk.term,
+            leader_id: chunk.leader_id,
+            last_index: chunk.last_index,
+            last_term: chunk.last_term,
+            offset: chunk.offset,
+            data: chunk.data,
+            done: chunk.done,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogEntry {
     pub term: u64,

@@ -6,9 +6,15 @@
 //! cannot be removed without making the existing data unreadable. The
 //! `config` column family records the format version: a store written by
 //! minikv 2.x, with bincode, does not open.
+//!
+//! The keys come from the Raft log: each change is written in one batch with
+//! the index and term of its entry (`applied` in `config`), so that a
+//! restart resumes after the last entry applied, and a snapshot of the keys
+//! says which entry it reflects. The volume registry is local to each
+//! coordinator, filled by heartbeats, and is not in snapshots.
 
 use crate::common::{NodeState, Result};
-use rocksdb::{DB, Options};
+use rocksdb::{DB, Options, WriteBatch, WriteOptions};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -16,6 +22,7 @@ const CF_KEYS: &str = "keys";
 const CF_VOLUMES: &str = "volumes";
 const CF_CONFIG: &str = "config";
 const FORMAT_KEY: &str = "format";
+const APPLIED_KEY: &str = "applied";
 const FORMAT_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +60,21 @@ pub struct VolumeMetadata {
 
 pub struct MetadataStore {
     db: DB,
+}
+
+/// A change of the keys, from one Raft entry.
+pub enum KeyChange<'a> {
+    Put(&'a KeyMetadata),
+    Delete(&'a str),
+    /// An entry that changes no key, such as the first entry of a leader.
+    Nothing,
+}
+
+/// The keys at one Raft entry.
+#[derive(Debug, Serialize, Deserialize)]
+struct SnapshotBody {
+    /// Each key with its metadata, encoded as in the store.
+    keys: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 impl MetadataStore {
@@ -140,6 +162,75 @@ impl MetadataStore {
             keys.push(key);
         }
         Ok(keys)
+    }
+
+    /// Applies `change`, from Raft entry `index` of term `term`.
+    pub fn apply(&self, change: KeyChange<'_>, index: u64, term: u64) -> Result<()> {
+        let mut batch = WriteBatch::default();
+        match change {
+            KeyChange::Put(meta) => {
+                batch.put_cf(self.cf(CF_KEYS)?, meta.key.as_bytes(), encode(meta)?)
+            }
+            KeyChange::Delete(key) => batch.delete_cf(self.cf(CF_KEYS)?, key.as_bytes()),
+            KeyChange::Nothing => {}
+        }
+        batch.put_cf(self.cf(CF_CONFIG)?, APPLIED_KEY, encode(&(index, term))?);
+        self.db.write(batch)?;
+        Ok(())
+    }
+
+    /// The index and term of the last Raft entry applied, `(0, 0)` if none.
+    pub fn applied(&self) -> Result<(u64, u64)> {
+        match self.get_config(APPLIED_KEY)? {
+            Some(bytes) => decode(&bytes),
+            None => Ok((0, 0)),
+        }
+    }
+
+    /// Makes every change applied so far durable. RocksDB writes are not
+    /// fsynced one by one: before the Raft log drops entries, the changes
+    /// they made must be on disk.
+    pub fn sync(&self) -> Result<()> {
+        self.db.flush_wal(true)?;
+        Ok(())
+    }
+
+    /// The keys, read at one point, with the index and term of the last Raft
+    /// entry applied to them.
+    pub fn snapshot(&self) -> Result<(u64, u64, Vec<u8>)> {
+        let snapshot = self.db.snapshot();
+        let (index, term) = match snapshot.get_cf(self.cf(CF_CONFIG)?, APPLIED_KEY)? {
+            Some(bytes) => decode(&bytes)?,
+            None => (0, 0),
+        };
+        let mut keys = Vec::new();
+        for item in snapshot.iterator_cf(self.cf(CF_KEYS)?, rocksdb::IteratorMode::Start) {
+            let (key, value) = item?;
+            keys.push((key.to_vec(), value.to_vec()));
+        }
+        Ok((index, term, encode(&SnapshotBody { keys })?))
+    }
+
+    /// Replaces every key with those of a snapshot of entry `index`, in one
+    /// fsynced batch: after a crash, the store holds either the old keys or
+    /// the new ones.
+    pub fn install(&self, index: u64, term: u64, data: &[u8]) -> Result<()> {
+        let body: SnapshotBody = decode(data)?;
+        let keys = self.cf(CF_KEYS)?;
+        let mut batch = WriteBatch::default();
+        for item in self.db.iterator_cf(keys, rocksdb::IteratorMode::Start) {
+            let (key, _) = item?;
+            batch.delete_cf(keys, key);
+        }
+        for (key, value) in &body.keys {
+            decode::<KeyMetadata>(value)?;
+            batch.put_cf(keys, key, value);
+        }
+        batch.put_cf(self.cf(CF_CONFIG)?, APPLIED_KEY, encode(&(index, term))?);
+        let mut options = WriteOptions::default();
+        options.set_sync(true);
+        self.db.write_opt(batch, &options)?;
+        Ok(())
     }
 
     pub fn put_volume(&self, meta: &VolumeMetadata) -> Result<()> {
@@ -283,5 +374,39 @@ mod tests {
         }
         let error = MetadataStore::open(&path).err().unwrap();
         assert!(error.to_string().contains("minikv 2.x"), "{}", error);
+    }
+
+    fn key(name: &str) -> KeyMetadata {
+        KeyMetadata {
+            key: name.into(),
+            blob_id: format!("{}#1", name),
+            replicas: vec!["vol-1".into()],
+            size: 1,
+            blake3: String::new(),
+            created_at: 0,
+            updated_at: 0,
+            state: KeyState::Active,
+        }
+    }
+
+    #[test]
+    fn a_snapshot_replaces_the_keys_and_the_applied_entry() {
+        let dir = tempdir().unwrap();
+        let source = MetadataStore::open(dir.path().join("source")).unwrap();
+        source.apply(KeyChange::Put(&key("a")), 1, 1).unwrap();
+        source.apply(KeyChange::Put(&key("b")), 2, 1).unwrap();
+        source.apply(KeyChange::Delete("a"), 3, 2).unwrap();
+        source.apply(KeyChange::Nothing, 4, 3).unwrap();
+        assert_eq!(source.applied().unwrap(), (4, 3));
+        let (index, term, data) = source.snapshot().unwrap();
+        assert_eq!((index, term), (4, 3));
+
+        let target = MetadataStore::open(dir.path().join("target")).unwrap();
+        target.apply(KeyChange::Put(&key("old")), 1, 1).unwrap();
+        target.install(index, term, &data).unwrap();
+        assert_eq!(target.list_keys().unwrap(), vec!["b".to_string()]);
+        assert_eq!(target.applied().unwrap(), (4, 3));
+        assert!(target.install(5, 3, b"not a snapshot").is_err());
+        assert_eq!(target.list_keys().unwrap(), vec!["b".to_string()]);
     }
 }

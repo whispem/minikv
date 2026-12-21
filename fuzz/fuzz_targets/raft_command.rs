@@ -19,7 +19,7 @@ fuzz_target!(|data: &[u8]| {
     let Some((_, store)) = store else { return };
 
     let decoded = Command::decode(data);
-    let applied = apply(store, data);
+    let applied = apply(store, 1, 1, data);
     if data.is_empty() {
         assert!(applied.is_ok());
     } else if decoded.is_err() {

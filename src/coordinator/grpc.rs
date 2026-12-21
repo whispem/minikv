@@ -52,6 +52,16 @@ impl CoordinatorInternal for CoordGrpcService {
         Ok(Response::new(response.into()))
     }
 
+    async fn install_snapshot(
+        &self,
+        req: Request<SnapshotChunk>,
+    ) -> Result<Response<SnapshotResponse>, Status> {
+        let (term, success) = self
+            .raft()?
+            .handle_install_snapshot(req.into_inner().into());
+        Ok(Response::new(SnapshotResponse { term, success }))
+    }
+
     async fn read_index(
         &self,
         _req: Request<ReadIndexRequest>,

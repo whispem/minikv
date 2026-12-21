@@ -1,6 +1,8 @@
 use crate::common::Result;
-use crate::coordinator::metadata::{KeyMetadata, MetadataStore};
+use crate::coordinator::metadata::{KeyChange, KeyMetadata, MetadataStore};
+use crate::coordinator::raft_node::{Snapshot, StateMachine};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
@@ -20,16 +22,43 @@ impl Command {
     }
 }
 
-/// Applies a committed entry to the metadata store. An error stops the Raft
-/// node: skipping the entry would leave this coordinator's metadata different
-/// from the others'.
-pub fn apply(store: &MetadataStore, data: &[u8]) -> Result<()> {
+/// Applies committed entry `index` of term `term` to the metadata store. An
+/// error stops the Raft node: skipping the entry would leave this
+/// coordinator's metadata different from the others'.
+pub fn apply(store: &MetadataStore, index: u64, term: u64, data: &[u8]) -> Result<()> {
     if data.is_empty() {
-        return Ok(());
+        return store.apply(KeyChange::Nothing, index, term);
     }
     match Command::decode(data)? {
-        Command::PutKey(meta) => store.put_key(&meta),
-        Command::DeleteKey(key) => store.delete_key(&key),
+        Command::PutKey(meta) => store.apply(KeyChange::Put(&meta), index, term),
+        Command::DeleteKey(key) => store.apply(KeyChange::Delete(&key), index, term),
+    }
+}
+
+/// The metadata store, as the state machine of the Raft log.
+pub struct MetadataMachine(pub Arc<MetadataStore>);
+
+impl StateMachine for MetadataMachine {
+    fn apply(&self, index: u64, term: u64, data: &[u8]) -> Result<()> {
+        apply(&self.0, index, term, data)
+    }
+
+    fn applied(&self) -> Result<(u64, u64)> {
+        self.0.applied()
+    }
+
+    fn sync(&self) -> Result<()> {
+        self.0.sync()
+    }
+
+    fn snapshot(&self) -> Result<Snapshot> {
+        let (index, term, data) = self.0.snapshot()?;
+        Ok(Snapshot { index, term, data })
+    }
+
+    fn install(&self, snapshot: &Snapshot) -> Result<()> {
+        self.0
+            .install(snapshot.index, snapshot.term, &snapshot.data)
     }
 }
 
@@ -53,21 +82,24 @@ mod tests {
             updated_at: 1,
             state: KeyState::Active,
         };
-        apply(&store, &Command::PutKey(meta).encode().unwrap()).unwrap();
+        apply(&store, 1, 1, &Command::PutKey(meta).encode().unwrap()).unwrap();
         let stored = store.get_key("photos/cat.png").unwrap().unwrap();
         assert_eq!(stored.replicas.len(), 2);
 
-        apply(&store, &[]).unwrap();
+        apply(&store, 2, 2, &[]).unwrap();
         assert!(store.get_key("photos/cat.png").unwrap().is_some());
 
         apply(
             &store,
+            3,
+            2,
             &Command::DeleteKey("photos/cat.png".to_string())
                 .encode()
                 .unwrap(),
         )
         .unwrap();
-        assert!(apply(&store, b"not a command").is_err());
+        assert!(apply(&store, 4, 2, b"not a command").is_err());
         assert!(store.get_key("photos/cat.png").unwrap().is_none());
+        assert_eq!(store.applied().unwrap(), (3, 2));
     }
 }

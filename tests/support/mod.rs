@@ -431,6 +431,17 @@ pub struct RaftCluster {
 
 impl RaftCluster {
     pub fn start(coordinator_count: usize, volume_count: usize, replicas: usize) -> Self {
+        Self::start_with(coordinator_count, volume_count, replicas, &[])
+    }
+
+    /// [`RaftCluster::start`], with `coordinator_args` added to the options
+    /// of every coordinator.
+    pub fn start_with(
+        coordinator_count: usize,
+        volume_count: usize,
+        replicas: usize,
+        coordinator_args: &[&str],
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut names: Vec<String> = (0..coordinator_count)
             .map(|i| format!("coord-{}", i))
@@ -459,7 +470,7 @@ impl RaftCluster {
                     .filter(|(j, _)| *j != i)
                     .map(|(_, (_, grpc))| format!("127.0.0.1:{}", grpc))
                     .collect();
-                let args = vec![
+                let mut args = vec![
                     "coordinator".into(),
                     "--id".into(),
                     name.clone(),
@@ -474,6 +485,7 @@ impl RaftCluster {
                     "--replicas".into(),
                     replicas.to_string(),
                 ];
+                args.extend(coordinator_args.iter().map(|arg| arg.to_string()));
                 Process::start_with_env(&name, BIN, args, dir.path(), certs.node_env(&name))
             })
             .collect();
