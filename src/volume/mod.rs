@@ -1,17 +1,8 @@
-//! Volume server implementation
-//!
-//! Handles blob storage with:
-//! - Write-ahead log (WAL) for durability
-//! - Segmented append-only storage
-//! - Bloom filters for fast negative lookups
-//! - An index rebuilt from the segments and the WAL at every start
-//!
-//! There is no compaction: the segments and the WAL only grow.
+//! Volume server: stores the blobs in append-only segment files, which are
+//! also its log (see [`blob`]).
 
 pub mod blob;
 pub mod grpc;
-pub mod index;
 pub mod server;
-pub mod wal;
 
 pub use server::VolumeServer;

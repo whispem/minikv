@@ -23,7 +23,6 @@ pub struct VolumeServerConfig {
     pub grpc_addr: SocketAddr,
     pub advertise_grpc: String,
     pub data_path: PathBuf,
-    pub wal_path: PathBuf,
     /// HTTPS addresses of the coordinators.
     pub coordinators: Vec<String>,
     pub heartbeat_interval: Duration,
@@ -46,7 +45,7 @@ struct HttpState {
 
 impl VolumeServer {
     pub fn open(config: VolumeServerConfig) -> Result<Self> {
-        let store = BlobStore::open(&config.data_path, &config.wal_path)?;
+        let store = BlobStore::open(&config.data_path)?;
         Ok(Self {
             config,
             store: Arc::new(Mutex::new(store)),

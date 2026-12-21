@@ -1,8 +1,8 @@
-//! Writes and deletes keys on a volume store, damages its segment and WAL
-//! files in arbitrary ways and reopens it. Nothing may panic. While no file
-//! is damaged, every key must read back as last written; after damage, a
-//! read may fail or find nothing, but a value it returns must be one that was
-//! written for that key.
+//! Writes and deletes keys on a volume store, compacts it, damages its
+//! segment files in arbitrary ways and reopens it. Nothing may panic. While
+//! no file is damaged, every key must read back as last written; after
+//! damage, a read may fail or find nothing, but a value it returns must be
+//! one that was written for that key.
 #![no_main]
 
 use arbitrary::Arbitrary;
@@ -18,6 +18,7 @@ enum Op {
     Put { key: u8, value: Vec<u8> },
     Delete { key: u8 },
     Reopen,
+    Compact,
     Cut { file: u8, at: u16 },
     Flip { file: u8, at: u16, mask: u8 },
     Garbage { file: u8, bytes: Vec<u8> },
@@ -84,7 +85,7 @@ fn check(
 
 fuzz_target!(|ops: Vec<Op>| {
     let Ok(dir) = tempfile::tempdir() else { return };
-    let (data, wal) = (dir.path().join("data"), dir.path().join("wal"));
+    let data = dir.path().join("data");
     let mut latest: HashMap<&str, Vec<u8>> = HashMap::new();
     let mut written: HashMap<&str, Vec<Vec<u8>>> = HashMap::new();
     let mut damaged = false;
@@ -92,10 +93,10 @@ fuzz_target!(|ops: Vec<Op>| {
 
     for op in ops.iter().chain(std::iter::once(&Op::Reopen)) {
         match op {
-            Op::Put { .. } | Op::Delete { .. } | Op::Reopen => {
+            Op::Put { .. } | Op::Delete { .. } | Op::Reopen | Op::Compact => {
                 if store.is_none() || matches!(op, Op::Reopen) {
                     drop(store.take());
-                    match BlobStore::open(&data, &wal) {
+                    match BlobStore::open(&data) {
                         Ok(opened) => store = Some(opened),
                         Err(_) if damaged => return,
                         Err(e) => panic!("open with no damage: {}", e),
@@ -120,6 +121,18 @@ fuzz_target!(|ops: Vec<Op>| {
                                 latest.remove(key);
                             }
                             Err(e) => panic!("delete of {}: {}", key, e),
+                        }
+                    }
+                    Op::Compact => {
+                        let compacted = open.seal().and_then(|sealed| {
+                            for segment in sealed {
+                                open.compact_segment(segment)?;
+                            }
+                            Ok(())
+                        });
+                        if let Err(e) = compacted {
+                            assert!(damaged, "compaction with no damage: {}", e);
+                            return;
                         }
                     }
                     _ => {}

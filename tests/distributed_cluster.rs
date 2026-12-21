@@ -177,8 +177,6 @@ impl Cluster {
                     format!("127.0.0.1:{}", grpc),
                     "--data".into(),
                     dir.join("data").display().to_string(),
-                    "--wal".into(),
-                    dir.join("wal").display().to_string(),
                     "--coordinators".into(),
                     coordinator_urls.join(","),
                     "--heartbeat-ms".into(),

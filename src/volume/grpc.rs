@@ -206,7 +206,7 @@ mod tests {
     use tempfile::tempdir;
 
     fn service(dir: &std::path::Path) -> VolumeGrpcService {
-        let store = BlobStore::open(&dir.join("data"), &dir.join("wal")).unwrap();
+        let store = BlobStore::open(&dir.join("data")).unwrap();
         VolumeGrpcService::with_store("vol-test".to_string(), Arc::new(Mutex::new(store)))
     }
 

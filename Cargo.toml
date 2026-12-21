@@ -33,11 +33,9 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # Encoding of the Raft log, the Raft state and the metadata on disk.
 postcard = { version = "1", default-features = false, features = ["use-std"] }
-# Checksums of blobs, WAL records and Raft log entries.
+# Checksums of blobs, segment records, backups and Raft log entries.
 blake3 = "1.5"
 crc32fast = "1.4"
-# Bloom filter of the volume index.
-bloomfilter = "3.0.1"
 # Errors of the library, and of the binaries.
 thiserror = "1.0"
 anyhow = "1.0"

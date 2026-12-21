@@ -62,7 +62,6 @@
 //!   --grpc 0.0.0.0:6001 \
 //!   --advertise vol-1:6001 \
 //!   --data ./vol-data \
-//!   --wal ./vol-wal \
 //!   --coordinators coord-1:8000,coord-2:8000,coord-3:8000
 //! ```
 //!
