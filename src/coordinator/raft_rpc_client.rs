@@ -1,4 +1,6 @@
-use crate::common::raft::{AppendRequest, AppendResponse, VoteRequest, VoteResponse};
+use crate::common::raft::{
+    AppendRequest, AppendResponse, SnapshotChunk, VoteRequest, VoteResponse,
+};
 use crate::common::tls::grpc_endpoint;
 use crate::proto::coordinator_internal_client::CoordinatorInternalClient;
 use std::time::Duration;
@@ -8,6 +10,8 @@ pub type PeerClient = CoordinatorInternalClient<Channel>;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
+/// The last part of a snapshot returns once the follower has written it all.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn normalize_addr(addr: &str) -> String {
     let addr = addr.trim();
@@ -24,6 +28,25 @@ pub fn lazy_client(addr: &str) -> Result<PeerClient, tonic::Status> {
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT);
     Ok(CoordinatorInternalClient::new(endpoint.connect_lazy()))
+}
+
+/// A client for snapshots, whose requests may take longer.
+pub fn snapshot_client(addr: &str) -> Result<PeerClient, tonic::Status> {
+    let endpoint = grpc_endpoint(addr)
+        .map_err(|e| tonic::Status::invalid_argument(e.to_string()))?
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(SNAPSHOT_TIMEOUT);
+    Ok(CoordinatorInternalClient::new(endpoint.connect_lazy()))
+}
+
+pub async fn install_snapshot(
+    client: &mut PeerClient,
+    chunk: &SnapshotChunk,
+) -> Result<crate::proto::SnapshotResponse, tonic::Status> {
+    Ok(client
+        .install_snapshot(crate::proto::SnapshotChunk::from(chunk))
+        .await?
+        .into_inner())
 }
 
 pub async fn append_entries(

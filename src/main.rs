@@ -14,6 +14,7 @@ use minikv::common::config::{
     DEFAULT_COORDINATOR_URL, DEFAULT_REPLICAS, MAX_VALUE_BYTES,
 };
 use minikv::common::{CoordinatorConfig, NodeTls, Token};
+use minikv::coordinator::raft_node::SNAPSHOT_EVERY;
 use minikv::volume::server::{VolumeServer, VolumeServerConfig};
 use std::io::Write;
 use std::net::SocketAddr;
@@ -148,6 +149,12 @@ struct CoordinatorArgs {
     #[arg(long, env = "MINIKV_MAX_VALUE_BYTES", default_value_t = MAX_VALUE_BYTES as u64,
           value_parser = clap::value_parser!(u64).range(1..=MAX_VALUE_BYTES as u64))]
     max_value_bytes: u64,
+
+    /// Applied Raft entries after which the Raft log is compacted into a
+    /// snapshot of the metadata.
+    #[arg(long, env = "MINIKV_SNAPSHOT_EVERY", default_value_t = SNAPSHOT_EVERY,
+          value_parser = clap::value_parser!(u64).range(1..))]
+    snapshot_every: u64,
 
     #[command(flatten)]
     security: SecurityArgs,
@@ -331,6 +338,7 @@ async fn run_coordinator(args: CoordinatorArgs) -> anyhow::Result<()> {
         replicas: args.replicas,
         // Bounded by MAX_VALUE_BYTES, which fits in usize.
         max_value_bytes: args.max_value_bytes as usize,
+        snapshot_every: args.snapshot_every,
         ..CoordinatorConfig::new(tls, token)
     };
     Coordinator::new(config, args.id).serve().await?;

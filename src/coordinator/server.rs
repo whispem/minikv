@@ -44,10 +44,8 @@ impl Coordinator {
             self.config.heartbeat_interval_ms,
         )?);
         tracing::info!("  Raft peers: {:?}", raft.get_peers());
-        {
-            let metadata = metadata.clone();
-            raft.set_apply_fn(move |entry| state::apply(&metadata, entry));
-        }
+        raft.set_snapshot_every(self.config.snapshot_every);
+        raft.set_state_machine(Arc::new(state::MetadataMachine(metadata.clone())))?;
         let _raft_handle = start_raft_tasks(raft.clone());
 
         let objects = ObjectStore::new(metadata.clone(), placement.clone(), raft.clone());

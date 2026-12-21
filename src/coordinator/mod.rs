@@ -12,6 +12,7 @@ pub mod http;
 pub mod metadata;
 pub mod objects;
 pub mod placement;
+pub mod raft_log;
 pub mod raft_node;
 pub mod raft_rpc_client;
 pub mod raft_storage;
