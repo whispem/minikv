@@ -1040,7 +1040,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "minikv"
-version = "2.0.2"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "axum",

@@ -7,10 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [3.0.0] - 2026-12-21
+
+3.0.0 removes what did not work as described, and tests what remains under faults: linearizability with nodes killed and frozen, durability under SIGKILL, fuzzing of every file format. Every request goes over TLS and carries a token. To keep using what it removes, stay on 2.0.2 (`cargo install minikv --version 2.0.2`, tag `v2.0.2`).
 
 ### Added
 
+- `examples/bench.rs`, a load generator, and `make bench`, which measures a cluster started with `make serve`. `docs/benchmarks.md` gives the method, the machine and the figures measured for 3.0.0.
 - `POST /admin/verify`, `/admin/repair` and `/admin/compact`, run on the leader one at a time. Verify checks every copy of every key against its size and BLAKE3; repair writes healthy copies where they are missing or corrupted, and moves copies off volumes that are not live; compact reclaims the space of deleted and replaced values. New internal gRPC calls `Inventory`, `Seal` and `CompactSegment` on volumes, and the Raft command `SetReplicas`, applied only if the key still has the same blob.
 - `tests/maintenance.rs`.
 - Raft log compaction: a coordinator drops applied entries from its log once 10,000 follow the last snapshot (`--snapshot-every`, `MINIKV_SNAPSHOT_EVERY`), and resumes after the last applied entry when it restarts. A follower behind the leader's log receives the metadata as a snapshot (`InstallSnapshot`, a new internal gRPC call). `/admin/status` reports `last_log_index` and `snapshot_index`.
@@ -23,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A write with an `X-Minikv-TTL` header still answers `501`, now with `"roadmap":"3.1.0"` instead of `"unscheduled"`.
 - **BREAKING:** volumes store their data in a new format: segment files that are also their log, one record per put or delete, fsynced. Each value was written twice, to the WAL and to a segment, and the WAL was never truncated. A volume directory of minikv 2.x does not open.
 - **BREAKING:** `minikv volume` has no `--wal` option (`MINIKV_WAL`).
 - The number of segments of a volume has no limit; it was 1000, 64 GB.
@@ -42,7 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One `Dockerfile` builds an image for every node, and `docker-compose.yml` sets the nodes with `MINIKV_*` variables.
 - `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
 - The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
-- The Makefile has four targets: `check` (the checks of the CI, which now calls the same targets), `proto`, `serve` and `clean`. `scripts/test_all.sh`, `scripts/release_ga.sh`, `scripts/restart_coord.sh` and `tests/collect_metrics.sh` are gone: they repeated the CI with other flags, or were not used.
+- The Makefile has six targets: `check` (the checks of the CI, which now calls the same targets), `fuzz`, `bench`, `proto`, `serve` and `clean`. `scripts/test_all.sh`, `scripts/release_ga.sh`, `scripts/restart_coord.sh` and `tests/collect_metrics.sh` are gone: they repeated the CI with other flags, or were not used.
 - CONTRIBUTING.md: pull requests of code are not accepted; bug reports and questions are welcome.
 - Dependencies updated within their semver ranges: `cargo audit` reports no known vulnerability (32 before).
 - Each dependency in `Cargo.toml` has a one-line reason. `reqwest` builds without its default features, so minikv no longer links OpenSSL.
@@ -64,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING (library):** `encode_key`, `decode_key`, `format_bytes`, `parse_duration`, `retry_with_backoff`, `generate_upload_id` and `Error::is_retryable`; nothing in minikv called them. The `percent-encoding` dependency goes with them.
 - **BREAKING (library):** `WalSyncPolicy` and `volume::wal`: volumes always fsync, and have no WAL. `BlobStore::open` takes only the data directory.
 - **BREAKING (library):** the `shards` field of `VolumeMetadata`, which nothing filled. `state::apply` and the apply function of `RaftNode` return a `Result`.
-- `scripts/benchmark.sh`, `bench/` and `make bench`: their k6 scenarios sent plain HTTP without a token. Measured benchmarks are planned before 3.0.0.
+- `scripts/benchmark.sh` and `bench/`: their k6 scenarios sent plain HTTP without a token. `make bench` now runs `examples/bench.rs`.
 - **BREAKING (library):** the `tls_cert_path` and `tls_key_path` fields of `CoordinatorConfig`, and `CoordinatorConfig::default`; `CoordinatorConfig::new` takes the TLS files and the token. `VolumeServerConfig::new` goes with them.
 - **BREAKING:** the `minikv-coord` and `minikv-volume` binaries; `minikv coordinator` and `minikv volume` replace them.
 - **BREAKING:** the configuration files `config.toml` and `config.local.toml` and the `MINIKV_COORDINATOR__*` variables; minikv-coord applied five of their settings, which are now options. `config.toml.example` goes with them.
@@ -79,15 +83,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING:** the watch API: `GET /watch/sse` and `GET /watch/ws`; events came only from the coordinator that served the write, and a subscriber that fell 100 events behind was disconnected.
 - **BREAKING:** `POST /transaction`; it was not atomic: a failed operation left the others applied. It now answers `410 Gone`.
 - **BREAKING:** `POST /batch`, `GET /range` and `GET /search`; batch was not atomic, and range and search read every key of the cluster. `POST` and `PUT /batch` now answer `410 Gone`.
-- **BREAKING:** `POST /admin/import` and `GET /admin/export`; import was not atomic, and export wrote the values as UTF-8 text, which altered binary values. Backup and restore are planned on top of Raft snapshots.
-- **BREAKING:** `POST /admin/verify`, `/admin/repair`, `/admin/compact`, `/admin/scale`, `/admin/backup`, `/admin/restore`, `GET /admin/backups` and `GET` and `DELETE /admin/backups/:id`; they only answered `501`. They will come back when they work.
+- **BREAKING:** `POST /admin/import` and `GET /admin/export`; import was not atomic, and export wrote the values as UTF-8 text, which altered binary values. `minikv backup` and `minikv restore` replace them.
+- **BREAKING:** `POST /admin/scale`, `/admin/backup`, `/admin/restore`, `GET /admin/backups` and `GET` and `DELETE /admin/backups/:id`; they only answered `501`. `POST /admin/verify`, `/admin/repair` and `/admin/compact`, which also answered `501`, now work (see Added).
 - **BREAKING:** the `verify`, `repair`, `compact`, `rebalance`, `upgrade` and `stream` commands of the `minikv` CLI; they only printed "not implemented".
 - **BREAKING (library):** the `ops` module, `NotImplemented` and `BlobStore::compact`; they only returned "not implemented".
 - **BREAKING:** `scripts/verify.sh` and `docs/ops-backup-restore.md`; they described operations that did not exist.
 - **BREAKING:** the admin dashboard at `/admin/ui`; its pages read routes that 3.0.0 removes.
 - **BREAKING:** `GET /admin/replication/status`, `GET /admin/cdc/status`, `GET /admin/geo/status`, `GET /admin/plugins` and `POST /admin/plugins/:id/enable` and `/disable`; they reported modules that the coordinator never started.
 - **BREAKING (library):** the `common::admin_ui`, `backup`, `cdc`, `geo`, `io_uring`, `plugin`, `replication`, `tiering`, `tracing_middleware` and `storage` modules, and `NotImplemented::IO_URING`, `KAFKA_SINK` and `TIERING_COMPRESSION`; nothing in minikv used them.
-- **BREAKING:** the `/admin/keys` routes (create, list, get, revoke, delete); they created API keys that no route checked, and anyone could call them. Token authentication on the whole API replaces them in 3.0.0.
+- **BREAKING:** the API key routes under `/admin/keys` (create, list, get, revoke, delete); they created API keys that no route checked, and anyone could call them. Token authentication on the whole API replaces them. `GET /admin/keys` now lists the keys of the store (see Added).
 - **BREAKING:** the audit log (`audit.log` in the data directory); every entry had the actor `unauthenticated`.
 - **BREAKING:** the `minikv_rate_limited_requests` metric; nothing rate-limited requests, so it stayed at 0.
 - **BREAKING (library):** the `common::auth`, `common::auth_middleware`, `common::quota`, `common::ratelimit`, `common::encryption` and `common::audit` modules (API keys, JWT, RBAC, tenant quotas, rate limiting, AES-256-GCM encryption, audit logging); the HTTP API applied none of them.

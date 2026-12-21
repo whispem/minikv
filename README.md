@@ -1,11 +1,40 @@
 # minikv
 
-Distributed key-value and object store in Rust, with Raft-replicated metadata, two-phase commit to the volume servers, and write-ahead logs.
+Distributed key-value and object store in Rust, with Raft-replicated metadata, two-phase commit to the volume servers, TLS and a token on every request.
 
 [![Repo](https://img.shields.io/badge/github-whispem%2Fminikv-blue)](https://github.com/whispem/minikv)
 [![Rust](https://img.shields.io/badge/rust-1.88+-orange.svg)](https://rustup.rs/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/whispem/minikv/actions/workflows/ci.yml/badge.svg)](https://github.com/whispem/minikv/actions/workflows/ci.yml)
+
+## v3.0.0
+
+v3.0.0 does less than 2.0, and tests what it does.
+
+It keeps the distributed store: Raft for the metadata, two-phase commit to the volumes, KV and S3-compatible routes. It removes what did not work as described:
+
+- the vector, time-series and watch APIs, `/batch`, `/range`, `/search`, `/transaction`, import and export, the admin dashboard: none was replicated, atomic or safe for binary values;
+- API keys, JWT, RBAC, quotas, encryption and the audit log, which the HTTP API never applied;
+- the Python SDK, the Helm chart, the Kubernetes manifests and the OpenTelemetry stack;
+- the `minikv-coord` and `minikv-volume` binaries, the configuration files and the volume WAL.
+
+Each removal, with its reason, is in the [CHANGELOG](CHANGELOG.md), marked **BREAKING**.
+
+What 3.0.0 adds:
+
+- TLS and a token on every request (`minikv certs` creates the certificates), size limits and time limits;
+- one binary, `minikv`, configured with options and `MINIKV_*` variables;
+- Raft snapshots, `minikv backup` and `minikv restore`, and `POST /admin/verify`, `/admin/repair` and `/admin/compact`;
+- tests under faults: linearizability with nodes killed and frozen, durability under SIGKILL, fuzzing of every file format ([How correctness is verified](#how-correctness-is-verified));
+- benchmarks with their method and machine ([docs/benchmarks.md](docs/benchmarks.md)).
+
+3.0.0 does not read the data of 2.x: coordinators and volumes refuse a 2.x directory at startup. To keep using 2.x, or what 3.0.0 removes, install the last 2.x release, whose code is at the tag [`v2.0.2`](https://github.com/whispem/minikv/tree/v2.0.2):
+
+```bash
+cargo install minikv --version 2.0.2
+```
+
+The roadmap published with 2.0.1 is replaced: see [Roadmap](#roadmap).
 
 ## v2.0.2
 
@@ -45,24 +74,52 @@ The v1.0.0 time-series API, vector search and Python SDK are unchanged. The Helm
 
 - [What is minikv](#what-is-minikv)
 - [How it works](#how-it-works)
+- [How correctness is verified](#how-correctness-is-verified)
 - [Quick Start](#quick-start)
 - [Core Features](#core-features)
 - [Operations](#operations)
 - [Operations and Release Engineering](#operations-and-release-engineering)
+- [Benchmarks](#benchmarks)
 - [Roadmap](#roadmap)
 - [Development](#development)
 - [Contributing](#contributing)
 
 ## What is minikv
 
-minikv is a distributed systems reference implementation and an extensible data platform.
+minikv is a distributed key-value and object store, small enough to be read whole.
 
-- Strong consistency: Raft-replicated metadata, two-phase commit to the volume servers, linearizable reads.
-- Durability: write-ahead logs, checksummed segments, persistent Raft log.
+- Consistency: Raft-replicated metadata, two-phase commit to the volume servers, linearizable reads and writes.
+- Durability: every acknowledged write is fsynced on a majority of coordinators and on its volumes; every record on disk carries a checksum.
+- Security: TLS between every node and client, mutual TLS between nodes, a token on every request.
 
 ## How it works
 
 A cluster has two kinds of nodes: coordinators, which form a Raft group and hold the metadata, and volume servers, which hold the bytes. Each volume server sends a heartbeat to every coordinator listed in `--coordinators`.
+
+```mermaid
+flowchart LR
+  client[Client: HTTPS and token]:::ref
+  leader[Leader coordinator]:::step
+  followers[Follower coordinators]:::step
+  raft[(Raft log, fsynced on a majority)]:::data
+  meta[(RocksDB metadata)]:::data
+  volumes[Volume servers: prepare, then commit]:::step
+  segments[(Segments, fsynced, CRC32)]:::data
+  client -- PUT --> leader
+  leader -- bytes and BLAKE3 --> volumes
+  volumes --> segments
+  leader -- metadata entry --> raft
+  raft --> followers
+  raft --> meta
+  client -- GET on any coordinator --> followers
+  followers -- ReadIndex --> leader
+  followers -- pull, check BLAKE3 --> volumes
+  classDef ref fill:#0E5E6F,stroke:#0A4A57,color:#FFFFFF
+  classDef step fill:#13959B,stroke:#0A4A57,color:#FFFFFF
+  classDef data fill:#D3EEEE,stroke:#0A4A57,color:#0A4A57
+  classDef check fill:#FFFFFF,stroke:#0A4A57,stroke-dasharray:5 5,color:#0A4A57
+  linkStyle default stroke:#13959B
+```
 
 A write (`PUT`) goes through the leader:
 
@@ -84,6 +141,45 @@ If the leader goes down, the remaining coordinators elect a new one within about
 Each key is stored on the `replicas` live volumes that rank highest for it. The weight of a volume is the first 8 bytes of BLAKE3(key followed by the volume id), read as a little-endian integer; on a tie, the smaller volume id wins. The choice depends only on the key and on the set of live volumes, not on their order. When fewer volumes are live than `replicas`, the write goes to all of them, and the leader logs a warning. Reads do not recompute the placement: they use the replicas recorded in the key's metadata.
 
 There are no shards: the `num_shards` setting is ignored.
+
+## How correctness is verified
+
+Every check below runs in the CI, on every push.
+
+```mermaid
+flowchart TB
+  code[minikv 3.0.0]:::ref
+  unit[Unit tests: Raft log and node, Raft files cut at every byte, metadata, segments cut at every byte, backup files]:::step
+  fuzz[Fuzzing, 60 s per target: Raft log and state, Raft commands, volume segments, backup files, client keys and tokens]:::step
+  crash[tests/crash.rs: a coordinator, then a volume, killed with SIGKILL during writes]:::step
+  lin[tests/linearizability.rs: leader killed and frozen, follower and volume killed, history checked key by key]:::step
+  cluster[Cluster tests: failover, snapshots, verify, repair, compact, backup and restore, TLS and token]:::step
+  r1[No panic on damaged input; data read back is data written]:::check
+  r2[Every acknowledged write reads back]:::check
+  r3[Every history is linearizable]:::check
+  r4[Each operation does what its test describes]:::check
+  code --> unit
+  code --> fuzz
+  code --> crash
+  code --> lin
+  code --> cluster
+  unit --> r1
+  fuzz --> r1
+  crash --> r2
+  lin --> r3
+  cluster --> r4
+  classDef ref fill:#0E5E6F,stroke:#0A4A57,color:#FFFFFF
+  classDef step fill:#13959B,stroke:#0A4A57,color:#FFFFFF
+  classDef data fill:#D3EEEE,stroke:#0A4A57,color:#0A4A57
+  classDef check fill:#FFFFFF,stroke:#0A4A57,stroke-dasharray:5 5,color:#0A4A57
+  linkStyle default stroke:#13959B
+```
+
+- Unit tests: `cargo test --lib`. The Raft log and state (`raft_storage`), the volume segments (`volume::blob`) and the backup files (`backup`) are cut at every byte and have bytes changed; the Raft node is tested on conflicts, halts, compaction and snapshots.
+- Fuzzing: `make fuzz`, with cargo-fuzz and nightly Rust; 5 targets in `fuzz/`.
+- `tests/crash.rs`: 4 clients write while a coordinator, then a volume, is killed with SIGKILL 3 times; every acknowledged write must read back with its value.
+- `tests/linearizability.rs`: see [Consistency](#consistency). The faults are process faults only: the network between the nodes is never cut.
+- Cluster tests with real processes: `distributed_cluster`, `snapshots`, `maintenance`, `backup`, `security`, `s3_api`, `cli`, `volume_restart`, `placement`, `metrics_format`, `admin_status`, `not_implemented`.
 
 ## Quick Start
 
@@ -183,12 +279,12 @@ minikv reads no configuration file. Every option can also come from the `MINIKV_
 
 Distribution and consistency:
 
-- Raft consensus: leader election, persistent log replication, majority commit
+- Raft consensus: leader election, persistent log replication, majority commit, log compaction and snapshots
 - Two-phase commit between coordinators and volume servers, with replicated blobs checked by BLAKE3
 - Linearizable reads on every coordinator (ReadIndex)
 - Rendezvous hashing (HRW) placement across volume servers
 
-Storage and query paths:
+Storage:
 
 - Volume storage engine: append-only segments that are also its log, a CRC32 on every record, an index rebuilt from the segments at startup, and compaction
 - RocksDB for coordinator metadata
@@ -200,9 +296,9 @@ APIs:
 
 ## Operations
 
-Writes, reads and deletes, the S3-compatible routes, leader failover, volume heartbeats, `/health/live`, `/health/ready`, `/admin/status`, `/admin/keys` and `/metrics` work.
+Writes, reads and deletes, the S3-compatible routes, leader failover, volume heartbeats, snapshots, `/health/live`, `/health/ready`, `/admin/status`, `/admin/keys`, `/admin/verify`, `/admin/repair`, `/admin/compact`, `minikv backup`, `minikv restore` and `/metrics` work.
 
-A write with an `X-Minikv-TTL` header (`PUT /s3/:bucket/:key`, `PUT /:key`, `POST /:key`) answers `501 Not Implemented` with `{"error":"not implemented","feature":"ttl","roadmap":"unscheduled"}` and stores nothing.
+A write with an `X-Minikv-TTL` header (`PUT /s3/:bucket/:key`, `PUT /:key`, `POST /:key`) answers `501 Not Implemented` with `{"error":"not implemented","feature":"ttl","roadmap":"3.1.0"}` and stores nothing.
 
 `POST` and `PUT` on `/batch` and `/transaction`, removed in 3.0.0, answer `410 Gone` and store nothing.
 
@@ -222,36 +318,42 @@ Runbooks:
 
 - Release process, as run for v2.0.0: `docs/release-engineering-v2.0.0.md`
 
+## Benchmarks
+
+`make bench` measures a cluster started with `make serve`: writes and reads of 1 KiB and 1 MiB, 16 requests in flight, 20 seconds each. [docs/benchmarks.md](docs/benchmarks.md) gives the method, the machine (2 vCPU shared by the 6 nodes and the load generator) and the figures measured for 3.0.0.
+
 ## Roadmap
 
-v2.1.0:
+The roadmap published with 2.0.1 is replaced by this one.
 
-- Read-only cluster verification (`verify`)
-- Authentication, RBAC, quotas and encryption enforced on the HTTP API
-- Raft log compaction and snapshots
-- Write forwarding from followers to the leader
-- Kafka Connect sink/source templates for CDC
-- Read replicas for analytical traffic
-- Vector index acceleration (HNSW/PQ)
-- Better analytics query ergonomics
+3.1.0:
 
-v2.2.0:
+- TTL: an expiration time on a key. Until then, a write with `X-Minikv-TTL` answers `501`.
 
-- Re-replication of the replicas lost with a volume (`repair`)
-- Compaction of the volume segments (`compact`)
-- Dynamic cluster membership (adding and removing coordinators, `scale`)
-- Virtual shards driving placement and rebalancing (`rebalance`)
-- Distributed transactions scope expansion
-- Multi-region active-passive with explicit failover
-- Point-in-time recovery (PITR)
-- Policy-driven data lifecycle automation
+What became of the items of the 2.0.1 roadmap:
 
-Future:
-
-- Multi-region active-active
-- WebAssembly UDF sandbox
-- Global secondary indexes
-- Expanded SQL layer
+| Item of the 2.0.1 roadmap | In 3.0.0 |
+|---|---|
+| Read-only cluster verification (`verify`) | Done: `POST /admin/verify` |
+| Re-replication of the replicas lost with a volume (`repair`) | Done: `POST /admin/repair` |
+| Compaction of the volume segments (`compact`) | Done: `POST /admin/compact` |
+| Raft log compaction and snapshots | Done |
+| Authentication, RBAC, quotas and encryption enforced on the HTTP API | TLS and one token for the whole API; RBAC, quotas and encryption at rest are dropped |
+| Point-in-time recovery (PITR) | Dropped; `minikv backup` and `minikv restore` save and write back every key |
+| Write forwarding from followers to the leader | Not planned: a follower answers `503` and names the leader |
+| Dynamic cluster membership (`scale`) | Not planned |
+| Virtual shards, placement and rebalancing (`rebalance`) | Not planned |
+| Kafka Connect sink/source templates for CDC | Dropped |
+| Read replicas for analytical traffic | Dropped |
+| Vector index acceleration (HNSW/PQ) | Dropped, with the vector API |
+| Better analytics query ergonomics | Dropped |
+| Distributed transactions scope expansion | Dropped, with `/transaction` |
+| Multi-region active-passive with explicit failover | Dropped |
+| Policy-driven data lifecycle automation | Dropped |
+| Multi-region active-active | Dropped |
+| WebAssembly UDF sandbox | Dropped |
+| Global secondary indexes | Dropped |
+| Expanded SQL layer | Dropped |
 
 ## Development
 
@@ -269,12 +371,13 @@ Project layout:
 
 ```text
 src/
-  main.rs       # the minikv binary: coordinator, volume, put, get, delete
+  main.rs       # the minikv binary: coordinator, volume, put, get, delete, backup, restore, certs
   common/       # config, errors, hashing, metrics, Raft messages
   coordinator/  # Raft, metadata, placement, HTTP/gRPC APIs
   volume/       # volume node storage and APIs
+examples/       # bench.rs, the load generator of make bench
 fuzz/           # cargo-fuzz targets
-docs/           # runbooks and release engineering docs
+docs/           # benchmarks, release engineering of v2.0.0
 ```
 
 ## Contributing

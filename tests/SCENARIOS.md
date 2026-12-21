@@ -1,14 +1,15 @@
-# Test Scenarios - minikv v2.0.2
+# Test Scenarios - minikv v3.0.0
 
-This document defines manual validation scenarios for minikv v2.0.2. Each scenario gives its context, its steps, its success criteria, and the automated test that covers it when there is one.
+This document defines manual validation scenarios for minikv v3.0.0. Each scenario gives its context, its steps, its success criteria, and the automated test that covers it when there is one.
 
 Unless a scenario says otherwise, start a local cluster with:
 
 ```bash
 make serve
+export MINIKV_TLS_CA=./data/certs/ca.pem MINIKV_TOKEN=$(cat ./data/token)
 ```
 
-It runs 3 coordinators (HTTP on 8000, 8002, 8004) and 3 volumes (HTTP on 6000, 6002, 6004). On a coordinator, `GET /admin/status` reports its role, term, leader, commit index, applied index, log length, and the volumes it considers live.
+Every request below goes over HTTPS with `--cacert "$MINIKV_TLS_CA"` and, apart from the health checks, `-H "Authorization: Bearer $MINIKV_TOKEN"`. `make serve` runs 3 coordinators (HTTP on 8000, 8002, 8004) and 3 volumes (HTTP on 6000, 6002, 6004). On a coordinator, `GET /admin/status` reports its role, term, leader, commit index, applied index, last log index, snapshot index, and the volumes it considers live.
 
 The whole distributed path replays in one command:
 
@@ -133,44 +134,43 @@ Success criteria:
 - The status endpoint reflects the live volumes.
 - A restarted volume registers itself again through its heartbeat.
 
-Known limitation: minikv does not re-replicate a lost blob.
+A lost copy comes back with `POST /admin/repair` (scenario 12).
 
 ## 8. Raft State Machine
 
-Automated: unit tests in `src/coordinator/raft_node.rs` and `src/coordinator/raft_storage.rs`, plus `tests/raft_cluster.rs`, `tests/node_failure.rs` and `tests/split_brain.rs`. These four run in a single process, without the network: they exercise the state machine, not a live cluster. A live cluster is `tests/distributed_cluster.rs`.
+Automated: unit tests in `src/coordinator/raft_node.rs`, `raft_log.rs` and `raft_storage.rs`, and `tests/split_brain.rs`. They run in a single process, without the network: they exercise the state machine, not a live cluster. A live cluster is `tests/distributed_cluster.rs`, `tests/snapshots.rs` and `tests/linearizability.rs`.
 
-Context: votes, log conflicts and persistence behave as the Raft paper describes.
+Context: votes, log conflicts, compaction and persistence behave as the Raft paper describes.
 
 Steps:
 1. `cargo test --lib coordinator::raft`
-2. `cargo test --test raft_cluster --test node_failure --test split_brain`
+2. `cargo test --test split_brain --test snapshots`
 
 Success criteria:
 - A vote is refused to a candidate whose log is behind.
 - A conflicting entry is replaced and applied once.
-- A follower refuses stale terms and gaps.
-- A reopened log recovers its term and drops a torn tail.
+- A follower refuses stale terms and gaps, and installs a snapshot sent in parts.
+- A reopened log recovers its term and its snapshot index, and drops a torn tail.
 
 ## 9. Durability After a Crash
 
-Automated: `tests/recovery.rs`, `tests/integration.rs` and `tests/volume_restart.rs`, at the storage-engine level. `tests/volume_restart.rs` also restarts a volume in a real cluster.
+Automated: `tests/crash.rs` with real processes killed with SIGKILL; the unit tests of `src/volume/blob.rs` and `src/coordinator/raft_storage.rs` cut the files at every byte.
 
-Context: a volume recovers its data after an abrupt stop.
+Context: a node recovers every write it acknowledged after an abrupt stop.
 
 Steps:
-1. Write keys through a `BlobStore`, or through the cluster.
-2. Stop the volume without a clean shutdown.
+1. Write keys through the cluster.
+2. Kill a coordinator or a volume with `kill -9`.
 3. Restart it and read the keys back.
 
 Success criteria:
-- The WAL is replayed and the keys are readable.
-- CRC32 checks pass on every record.
-- A partially written record at the end of the log is dropped rather than read.
-- A key deleted before the restart stays deleted, and only the last version of a key is indexed.
+- Every acknowledged write reads back with its value.
+- A record cut short at the end of a file is dropped rather than read.
+- A key deleted before the restart stays deleted.
 
 ## 10. S3-Compatible API
 
-Automated: `tests/s3_api.rs` and `tests/s3_api_extra.rs`, with real processes.
+Automated: `tests/s3_api.rs`, with real processes.
 
 Context: the S3 routes behave like the plain key routes.
 
@@ -187,17 +187,58 @@ Success criteria:
 
 ## 11. Load
 
-Automated: `tests/stress.rs`, at the storage-engine level (1000 writes and reads in one process).
-
-Context: sustained load behavior.
+Automated: none in the CI. `make bench` measures a cluster started with `make serve`; `docs/benchmarks.md` gives the method and the figures measured for 3.0.0.
 
 Steps:
-1. `cargo test --release --test stress`
-2. For HTTP load, start a cluster and watch `GET /metrics` while a client writes and reads.
+1. `make serve`, then `make bench` in another terminal.
+2. Watch `GET /metrics` and the logs in `./data` meanwhile.
 
 Success criteria:
-- No crash loop, no unbounded memory growth.
-- `/metrics` has no latency or error counter: the client measures them.
+- No crash, no unbounded memory growth.
+- The figures and the machine are recorded with the method of `docs/benchmarks.md`.
+
+## 12. Verify, Repair and Compact
+
+Automated: `tests/maintenance.rs`, with real processes.
+
+Steps:
+1. Write keys, then stop one volume.
+2. `POST /admin/verify` on the leader, then `POST /admin/repair`, then `POST /admin/verify` again.
+3. Delete keys, then `POST /admin/compact`.
+
+Success criteria:
+- Verify counts the copies on the stopped volume and the under-replicated keys.
+- After the repair, every key has `--replicas` healthy copies on live volumes.
+- Compaction reports fewer bytes after than before, and every remaining key reads back.
+
+## 13. Linearizability Under Faults
+
+Automated: `tests/linearizability.rs` (40 seconds).
+
+Context: clients put, get and delete keys while the leader is killed or frozen with SIGSTOP, a follower is killed and a volume is killed.
+
+Success criteria:
+- The checker finds, for every key, an order of the operations that a single copy of the key would give and that respects their real-time order.
+
+## 14. Backup and Restore
+
+Automated: `tests/backup.rs`.
+
+Steps:
+1. `minikv backup --out ./minikv.backup`
+2. On another cluster: `minikv restore ./minikv.backup`
+
+Success criteria:
+- Every key reads back with its value on the other cluster.
+- A file with one byte changed is refused before any key is written.
+
+## 15. TLS and Token
+
+Automated: `tests/security.rs`.
+
+Success criteria:
+- A request without the token answers `401`; plain HTTP gets no answer.
+- A body over `--max-value-bytes` answers `413`, a key over 1024 bytes `400`.
 
 ## Not Implemented
 
