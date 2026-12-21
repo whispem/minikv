@@ -127,6 +127,8 @@ MINIKV_TLS_CERT=./certs/vol-1.pem MINIKV_TLS_KEY=./certs/vol-1-key.pem \
   minikv volume --id vol-1 --coordinators coord-1:8000,coord-2:8000,coord-3:8000
 minikv put my-key --file ./data.bin --coordinator coord-1:8000
 minikv get my-key --output ./out.bin --coordinator coord-1:8000
+minikv backup --out ./minikv.backup --coordinator coord-1:8000
+minikv restore ./minikv.backup --coordinator coord-1:8000
 ```
 
 minikv reads no configuration file. Every option can also come from the `MINIKV_*` variable named after it: `--peers` from `MINIKV_PEERS`, `--coordinator` from `MINIKV_COORDINATOR`. An option given on the command line wins. `minikv coordinator --help` and `minikv volume --help` list the options and their defaults. `docker-compose.yml` starts a cluster of 3 coordinators and 3 volumes from one image; its first lines say how to create the certificates and the token.
@@ -154,6 +156,20 @@ minikv reads no configuration file. Every option can also come from the `MINIKV_
 - `DELETE` answers `204` whether or not the key existed: two deletes of the same key can run at once, and both succeed.
 - `tests/linearizability.rs` runs 3 coordinators and 3 volumes for 40 seconds. Six clients put, get and delete four keys, while the test kills the leader with SIGKILL, freezes it with SIGSTOP and wakes it, kills a follower and kills a volume, in turn. A checker then searches, key by key, for an order of the operations that a single copy of the key would give and that respects their real-time order. A write without a clear answer may have taken effect or not. The faults are process faults only: the network between the nodes is never cut.
 
+### Snapshots
+
+- Each coordinator writes every change of the metadata together with the index of its Raft entry. Once 10,000 entries are applied after the last snapshot (`--snapshot-every`), it syncs the metadata store and drops them from its log, keeping the last 1,000. A restart resumes after the last entry applied, without replaying the log from the start.
+- A follower that needs entries the leader has dropped receives the leader's metadata as a snapshot, in parts of 1 MiB, and installs it in one fsynced RocksDB batch: after a crash, it holds the old metadata or the new.
+- A snapshot is held in memory while it is sent and installed.
+- `tests/snapshots.rs` checks that a follower stopped for 150 writes catches up from a snapshot, and that a restarted coordinator keeps its snapshot. `tests/linearizability.rs` compacts every 200 entries, so that snapshots are taken and installed during its faults.
+
+### Backup and restore
+
+- `minikv backup --out FILE` lists the keys (`GET /admin/keys`), then reads each one and writes it to `FILE.tmp`, renamed to `FILE` once complete. The file ends with the number of keys and a BLAKE3 hash of its content.
+- The backup is not taken at one instant: a key written during the backup is saved as it was when it was read, and a key deleted before it was read is left out.
+- `minikv restore FILE` reads the whole file and checks its hash before writing any key, then writes each key with `PUT`. Keys already in the cluster and absent from the file stay.
+- `tests/backup.rs` backs up KV and S3 keys, refuses a file with one byte changed, and restores the file on another cluster.
+
 ## Core Features
 
 Distribution and consistency:
@@ -175,7 +191,7 @@ APIs:
 
 ## Operations
 
-Writes, reads and deletes, the S3-compatible routes, leader failover, volume heartbeats, `/health/live`, `/health/ready`, `/admin/status` and `/metrics` work.
+Writes, reads and deletes, the S3-compatible routes, leader failover, volume heartbeats, `/health/live`, `/health/ready`, `/admin/status`, `/admin/keys` and `/metrics` work.
 
 A write with an `X-Minikv-TTL` header (`PUT /s3/:bucket/:key`, `PUT /:key`, `POST /:key`) answers `501 Not Implemented` with `{"error":"not implemented","feature":"ttl","roadmap":"unscheduled"}` and stores nothing.
 
@@ -184,7 +200,7 @@ A write with an `X-Minikv-TTL` header (`PUT /s3/:bucket/:key`, `PUT /:key`, `POS
 The `minikv` CLI exits with:
 
 - `0` on success;
-- `1` when the coordinator answers an error to `get`, `put` or `delete`, or cannot be reached. The message goes to standard error;
+- `1` when the coordinator answers an error to `get`, `put`, `delete`, `backup` or `restore`, or cannot be reached, or when a backup file is damaged. The message goes to standard error;
 - `2` when the arguments are invalid.
 
 ## Operations and Release Engineering
