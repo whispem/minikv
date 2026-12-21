@@ -87,6 +87,7 @@
 //! `--coordinator` is not given. It needs the CA certificate (`--tls-ca` or
 //! `MINIKV_TLS_CA`) and the token (`MINIKV_TOKEN`).
 
+pub mod backup;
 pub mod certs;
 pub mod common;
 pub mod coordinator;
