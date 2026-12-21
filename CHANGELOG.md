@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING:** one binary, `minikv`, replaces `minikv-coord`, `minikv-volume` and the `minikv` client: `minikv coordinator` and `minikv volume` take the options of `minikv-coord serve` and `minikv-volume serve`, and `minikv put`, `get` and `delete` take `--coordinator` after the subcommand.
 - **BREAKING:** every option can come from the `MINIKV_*` variable named after it (`--peers` from `MINIKV_PEERS`, `--coordinator` from `MINIKV_COORDINATOR`), and minikv reads no configuration file.
 - One `Dockerfile` builds an image for every node, and `docker-compose.yml` sets the nodes with `MINIKV_*` variables.
-- `rust-toolchain.toml` pins the toolchain used to develop and test minikv to Rust 1.100.0. minikv still builds with Rust 1.88 or newer.
+- **BREAKING:** minikv requires Rust 1.100 or newer (`rust-version`, was 1.88): the version the CI builds and tests, pinned in `rust-toolchain.toml`.
 - The CI builds and tests with `--locked`, so it uses the versions of `Cargo.lock`.
 - The Makefile has six targets: `check` (the checks of the CI, which now calls the same targets), `fuzz`, `bench`, `proto`, `serve` and `clean`. `scripts/test_all.sh`, `scripts/release_ga.sh`, `scripts/restart_coord.sh` and `tests/collect_metrics.sh` are gone: they repeated the CI with other flags, or were not used.
 - CONTRIBUTING.md: pull requests of code are not accepted; bug reports and questions are welcome.
