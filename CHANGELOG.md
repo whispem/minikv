@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Raft log compaction: a coordinator drops applied entries from its log once 10,000 follow the last snapshot (`--snapshot-every`, `MINIKV_SNAPSHOT_EVERY`), and resumes after the last applied entry when it restarts. A follower behind the leader's log receives the metadata as a snapshot (`InstallSnapshot`, a new internal gRPC call). `/admin/status` reports `last_log_index` and `snapshot_index`.
+- `minikv backup --out FILE` and `minikv restore FILE`: every key and its value in one file, closed by a BLAKE3 hash that restore checks before writing anything. `GET /admin/keys` lists the keys.
+- `tests/snapshots.rs` and `tests/backup.rs`; `tests/linearizability.rs` compacts every 200 entries; a `backup_file` fuzz target.
 - `tests/linearizability.rs`: clients put, get and delete keys on 3 coordinators while the leader is killed or frozen with SIGSTOP, a follower is killed and a volume is killed; a checker verifies, key by key, that the history is linearizable.
 - `fuzz/`: five cargo-fuzz targets, `raft_storage`, `raft_command`, `wal`, `volume_store` and `client_input`, and `make fuzz`, which runs each for 60 seconds. The CI runs them on every push, with nightly Rust.
 - `tests/crash.rs`: a coordinator, then a volume, is killed with SIGKILL three times while clients write; every acknowledged write must read back, and an unanswered one must read back whole or not at all.
@@ -18,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING:** `/admin/status` reports `last_log_index` instead of `log_length`.
 - **BREAKING:** `DELETE /:key` and `DELETE /s3/:bucket/:key` answer `204` whether or not the key existed, and `minikv delete` of a missing key succeeds. Before, two concurrent deletes of the same key could both answer that they removed it, and a coordinator just elected could answer `404` for a key that existed. `DELETE /:key` answered `200` with a message.
 - **BREAKING:** a key must be 1 to 1024 bytes long, without control characters (for S3, the bucket, `/` and the key together); any other gets `400`. Before, keys had no limit.
 - **BREAKING:** the Raft log, the Raft state and the metadata are encoded with postcard instead of bincode, which is no longer maintained (RUSTSEC-2025-0141). The Raft files start with a magic number and a format version, the Raft state carries a CRC32, and the metadata store records its version. A coordinator directory written by 2.x is refused at startup, with an error that says so.
@@ -43,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `minikv put`, `get` and `delete` encode the key in the URL: a key holding `?`, `#`, `%`, a space or a `/` reached another key, or none.
+- A coordinator no longer keeps its whole Raft log in memory and on disk, and no longer replays it from the start when it restarts.
 - A volume restarted after a crash in the middle of a WAL write appended its next entries after the cut one, and the restart after that did not replay them: a key deleted in between came back. The WAL is now truncated before the cut entry when it opens.
 - The directories of a new segment file are fsynced with it, so that a crash cannot lose the file.
 - A `NotLeader` error with a leader id that is not a valid gRPC header value no longer panics.
@@ -51,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `tests/raft_cluster.rs` and `tests/node_failure.rs`, which pushed entries into the log of a node by hand; the unit tests of `raft_node` and `tests/distributed_cluster.rs` cover what they did.
 - **BREAKING (library):** `encode_key`, `decode_key`, `format_bytes`, `parse_duration`, `retry_with_backoff`, `generate_upload_id` and `Error::is_retryable`; nothing in minikv called them. The `percent-encoding` dependency goes with them.
 - **BREAKING (library):** `WalSyncPolicy`: volumes always fsync. `BlobStore::open` and `Wal::open` no longer take a sync policy.
 - **BREAKING (library):** the `shards` field of `VolumeMetadata`, which nothing filled. `state::apply` and the apply function of `RaftNode` return a `Result`.
