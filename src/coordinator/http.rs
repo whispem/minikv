@@ -29,7 +29,7 @@ fn ttl_not_implemented() -> Response {
         axum::Json(json!({
             "error": "not implemented",
             "feature": "ttl",
-            "roadmap": "unscheduled",
+            "roadmap": "3.1.0",
         })),
     )
         .into_response()

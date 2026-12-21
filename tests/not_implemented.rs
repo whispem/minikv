@@ -37,7 +37,7 @@ async fn ttl_header_is_rejected_and_nothing_is_stored() {
             path
         );
         let answer = json(response).await;
-        assert_eq!(answer, body("ttl", "unscheduled"));
+        assert_eq!(answer, body("ttl", "3.1.0"));
 
         let read = cluster.client.get(cluster.url(path)).send().await.unwrap();
         assert_eq!(read.status(), StatusCode::NOT_FOUND, "{} was stored", path);
