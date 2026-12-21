@@ -49,7 +49,7 @@ for i in $(seq 1 "${NUM_VOLUMES}"); do
     MINIKV_TLS_CERT="./data/certs/vol-$i.pem" MINIKV_TLS_KEY="./data/certs/vol-$i-key.pem" \
         "${BIN}" volume --id "vol-$i" \
         --bind "127.0.0.1:${HTTP}" --grpc "127.0.0.1:${GRPC}" \
-        --data "./data/vol$i-data" --wal "./data/vol$i-wal" \
+        --data "./data/vol$i-data" \
         --coordinators "${COORDINATORS}" \
         > "./data/vol$i.log" 2>&1 &
     echo "volume $i: https://127.0.0.1:${HTTP}"
