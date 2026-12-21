@@ -143,8 +143,8 @@ minikv reads no configuration file. Every option can also come from the `MINIKV_
 
 ### Durability
 
-- A write is acknowledged after the Raft entry that records it is fsynced on a majority of coordinators, and the value is fsynced in the segment and the WAL of its volumes.
-- The Raft log, the Raft state, the WAL and the segments carry a CRC32 on every record; the values carry a BLAKE3 hash, checked on every read.
+- A write is acknowledged after the Raft entry that records it is fsynced on a majority of coordinators, and the value is fsynced in a segment of each of its volumes.
+- The Raft log, the Raft state and the volume segments carry a CRC32 on every record; the values carry a BLAKE3 hash, checked on every read.
 - After a crash, a record cut short at the end of a file is dropped. Any other unreadable record stops the node at startup, with the file and the offset in the error, rather than dropping data that may have been acknowledged.
 - A coordinator that cannot write its log or apply a committed entry stops, and restarts from what is on disk.
 - `tests/crash.rs` kills a coordinator, then a volume, with SIGKILL while clients write, three times each, and checks that every acknowledged write reads back.
@@ -170,6 +170,15 @@ minikv reads no configuration file. Every option can also come from the `MINIKV_
 - `minikv restore FILE` reads the whole file and checks its hash before writing any key, then writes each key with `PUT`. Keys already in the cluster and absent from the file stay.
 - `tests/backup.rs` backs up KV and S3 keys, refuses a file with one byte changed, and restores the file on another cluster.
 
+### Volumes, verify, repair and compact
+
+- A volume appends each put and each delete to its last segment file, with a CRC32, and fsyncs it before it answers. The segments are its only log: at startup, it reads them in order. A record cut short at the end of the last segment comes from an interrupted write, never acknowledged, and is dropped. A record that cannot be read elsewhere ends the reading of its segment: the volume starts without the records after it and reports the damage to `verify`.
+- `POST /admin/verify` reads every blob of every live volume and checks each copy that the metadata lists against its size and BLAKE3. It counts the keys with `--replicas` healthy copies, with fewer, without a healthy copy on a live volume (`unavailable`) or at all (`lost`), and the blobs that no key refers to (`orphans`). It lists the first 100 problems.
+- `POST /admin/repair` writes a healthy copy where one is missing or corrupted. A key with fewer than `--replicas` copies on live volumes gets copies on other live volumes, recorded through Raft only if the key still has the same blob; a volume that is not live leaves the list of the key when a copy replaces it. Orphans are reported, never removed: one may belong to a write in progress.
+- `POST /admin/compact` rewrites the segments of every live volume, oldest first: the live records go to the last segment, which is fsynced before the old one is removed. A crash in between leaves both copies, and the later one wins.
+- These three run on the leader, one at a time (`409` otherwise), without the 30 s limit of the other requests: they read every blob.
+- `tests/maintenance.rs` stops a volume and flips a bit in another, then checks that verify finds both, that repair brings every key back to 2 healthy copies, and that compaction reclaims the space of deleted values.
+
 ## Core Features
 
 Distribution and consistency:
@@ -181,7 +190,7 @@ Distribution and consistency:
 
 Storage and query paths:
 
-- Volume storage engine: append-only segments, WAL, CRC32 checksums, bloom filters, and an index rebuilt from the segments and the WAL at startup
+- Volume storage engine: append-only segments that are also its log, a CRC32 on every record, an index rebuilt from the segments at startup, and compaction
 - RocksDB for coordinator metadata
 
 APIs:
@@ -248,7 +257,7 @@ Future:
 
 `make check` runs the checks of the CI: formatting, clippy, rustdoc and the tests, with `--locked`.
 
-`make fuzz` runs each fuzz target of `fuzz/` for 60 seconds (`FUZZ_TIME=300 make fuzz` for longer). It needs nightly Rust and `cargo install cargo-fuzz`; the CI runs it on every push. The targets open Raft logs, Raft state files, WALs and volume segments damaged in arbitrary ways, apply arbitrary Raft entries, and check client keys and tokens. Nothing may panic, and data that reads back must be data that was written.
+`make fuzz` runs each fuzz target of `fuzz/` for 60 seconds (`FUZZ_TIME=300 make fuzz` for longer). It needs nightly Rust and `cargo install cargo-fuzz`; the CI runs it on every push. The targets open Raft logs, Raft state files and volume segments damaged in arbitrary ways, compact volumes, apply arbitrary Raft entries, read arbitrary backup files, and check client keys and tokens. Nothing may panic, and data that reads back must be data that was written.
 
 End-to-end cluster test (3 coordinators, 3 volumes, leader failover):
 

@@ -11,23 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `POST /admin/verify`, `/admin/repair` and `/admin/compact`, run on the leader one at a time. Verify checks every copy of every key against its size and BLAKE3; repair writes healthy copies where they are missing or corrupted, and moves copies off volumes that are not live; compact reclaims the space of deleted and replaced values. New internal gRPC calls `Inventory`, `Seal` and `CompactSegment` on volumes, and the Raft command `SetReplicas`, applied only if the key still has the same blob.
+- `tests/maintenance.rs`.
 - Raft log compaction: a coordinator drops applied entries from its log once 10,000 follow the last snapshot (`--snapshot-every`, `MINIKV_SNAPSHOT_EVERY`), and resumes after the last applied entry when it restarts. A follower behind the leader's log receives the metadata as a snapshot (`InstallSnapshot`, a new internal gRPC call). `/admin/status` reports `last_log_index` and `snapshot_index`.
 - `minikv backup --out FILE` and `minikv restore FILE`: every key and its value in one file, closed by a BLAKE3 hash that restore checks before writing anything. `GET /admin/keys` lists the keys.
 - `tests/snapshots.rs` and `tests/backup.rs`; `tests/linearizability.rs` compacts every 200 entries; a `backup_file` fuzz target.
 - `tests/linearizability.rs`: clients put, get and delete keys on 3 coordinators while the leader is killed or frozen with SIGSTOP, a follower is killed and a volume is killed; a checker verifies, key by key, that the history is linearizable.
-- `fuzz/`: five cargo-fuzz targets, `raft_storage`, `raft_command`, `wal`, `volume_store` and `client_input`, and `make fuzz`, which runs each for 60 seconds. The CI runs them on every push, with nightly Rust.
+- `fuzz/`: five cargo-fuzz targets, `raft_storage`, `raft_command`, `volume_store`, `client_input` and `backup_file`, and `make fuzz`, which runs each for 60 seconds. The CI runs them on every push, with nightly Rust.
 - `tests/crash.rs`: a coordinator, then a volume, is killed with SIGKILL three times while clients write; every acknowledged write must read back, and an unanswered one must read back whole or not at all.
 - `minikv certs` creates a certificate authority and a certificate for each node; run again with the same directory, it signs new certificates with the existing CA.
 
 ### Changed
 
+- **BREAKING:** volumes store their data in a new format: segment files that are also their log, one record per put or delete, fsynced. Each value was written twice, to the WAL and to a segment, and the WAL was never truncated. A volume directory of minikv 2.x does not open.
+- **BREAKING:** `minikv volume` has no `--wal` option (`MINIKV_WAL`).
+- The number of segments of a volume has no limit; it was 1000, 64 GB.
 - **BREAKING:** `/admin/status` reports `last_log_index` instead of `log_length`.
 - **BREAKING:** `DELETE /:key` and `DELETE /s3/:bucket/:key` answer `204` whether or not the key existed, and `minikv delete` of a missing key succeeds. Before, two concurrent deletes of the same key could both answer that they removed it, and a coordinator just elected could answer `404` for a key that existed. `DELETE /:key` answered `200` with a message.
 - **BREAKING:** a key must be 1 to 1024 bytes long, without control characters (for S3, the bucket, `/` and the key together); any other gets `400`. Before, keys had no limit.
 - **BREAKING:** the Raft log, the Raft state and the metadata are encoded with postcard instead of bincode, which is no longer maintained (RUSTSEC-2025-0141). The Raft files start with a magic number and a format version, the Raft state carries a CRC32, and the metadata store records its version. A coordinator directory written by 2.x is refused at startup, with an error that says so.
-- A record of the Raft log or of the WAL that is unreadable before the end of the file stops the node at startup, with the file and the offset in the error. Before, the rest of the file was dropped without notice, with the entries that a majority may have acknowledged. A record cut short at the end of the file, or followed only by zeros, is still dropped as a write that a crash interrupted.
+- A record of the Raft log that is unreadable before the end of the file stops the node at startup, with the file and the offset in the error. Before, the rest of the file was dropped without notice, with the entries that a majority may have acknowledged. A record cut short at the end of the file, or followed only by zeros, is still dropped as a write that a crash interrupted.
 - A coordinator that cannot write its Raft log or state, or apply a committed entry, stops: it refuses votes, appends and writes, and `minikv coordinator` exits with the reason. Before, an entry that failed to apply was skipped, and the metadata of that coordinator differed from the others'.
-- The WAL of a volume is fsynced after every write, always. After a failed write, it refuses every later one until the volume restarts.
 - **BREAKING:** every node serves HTTP and gRPC over TLS only, and does not start without `--tls-cert`, `--tls-key` and `--tls-ca` (or `MINIKV_TLS_CERT`, `MINIKV_TLS_KEY` and `MINIKV_TLS_CA`). Between the nodes, gRPC is mutual TLS: a node without a certificate signed by the cluster CA is refused.
 - **BREAKING:** every HTTP request but `/health/live` and `/health/ready` carries the token, `Authorization: Bearer <token>`, set on every node and client with `--token` or `MINIKV_TOKEN` (at least 16 characters); without it, the answer is `401`. The volumes send it with their heartbeats.
 - **BREAKING:** `minikv put`, `get` and `delete` talk HTTPS, need `--tls-ca` and the token, and refuse an `http://` coordinator address. The default coordinator is `https://localhost:8000`.
@@ -49,17 +53,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `minikv put`, `get` and `delete` encode the key in the URL: a key holding `?`, `#`, `%`, a space or a `/` reached another key, or none.
 - A coordinator no longer keeps its whole Raft log in memory and on disk, and no longer replays it from the start when it restarts.
-- A volume restarted after a crash in the middle of a WAL write appended its next entries after the cut one, and the restart after that did not replay them: a key deleted in between came back. The WAL is now truncated before the cut entry when it opens.
 - The directories of a new segment file are fsynced with it, so that a crash cannot lose the file.
 - A `NotLeader` error with a leader id that is not a valid gRPC header value no longer panics.
-- The WAL refuses a key over 64 KiB, or a value over 64 MiB, instead of writing an entry that it then refused to read back: such an entry stopped the volume from starting.
-- A WAL entry with the largest sequence number no longer makes the volume panic when it opens the WAL.
 
 ### Removed
 
+- The TTL, index snapshot (`index.snap`) and Bloom filter of the volume store, and the `bloomfilter` dependency: the volume server used none of them. The TTL comes back in 3.1 with its own design.
+- `tests/stress.rs`, `tests/integration.rs` and `tests/recovery.rs`, which the unit tests of `volume::blob` cover, and the `wal` fuzz target, with the volume WAL.
 - `tests/raft_cluster.rs` and `tests/node_failure.rs`, which pushed entries into the log of a node by hand; the unit tests of `raft_node` and `tests/distributed_cluster.rs` cover what they did.
 - **BREAKING (library):** `encode_key`, `decode_key`, `format_bytes`, `parse_duration`, `retry_with_backoff`, `generate_upload_id` and `Error::is_retryable`; nothing in minikv called them. The `percent-encoding` dependency goes with them.
-- **BREAKING (library):** `WalSyncPolicy`: volumes always fsync. `BlobStore::open` and `Wal::open` no longer take a sync policy.
+- **BREAKING (library):** `WalSyncPolicy` and `volume::wal`: volumes always fsync, and have no WAL. `BlobStore::open` takes only the data directory.
 - **BREAKING (library):** the `shards` field of `VolumeMetadata`, which nothing filled. `state::apply` and the apply function of `RaftNode` return a `Result`.
 - `scripts/benchmark.sh`, `bench/` and `make bench`: their k6 scenarios sent plain HTTP without a token. Measured benchmarks are planned before 3.0.0.
 - **BREAKING (library):** the `tls_cert_path` and `tls_key_path` fields of `CoordinatorConfig`, and `CoordinatorConfig::default`; `CoordinatorConfig::new` takes the TLS files and the token. `VolumeServerConfig::new` goes with them.
