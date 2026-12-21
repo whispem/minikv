@@ -70,6 +70,25 @@ enum Command {
         client: ClientArgs,
     },
 
+    /// Save every key and its value to a file
+    Backup {
+        /// File to write. It is replaced only once the backup is complete.
+        #[arg(long)]
+        out: PathBuf,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+
+    /// Write every key of a backup file to the cluster, after checking the
+    /// whole file
+    Restore {
+        file: PathBuf,
+
+        #[command(flatten)]
+        client: ClientArgs,
+    },
+
     /// Create a certificate authority, then a certificate for each node
     Certs(CertsArgs),
 }
@@ -228,6 +247,20 @@ struct Client {
     authorization: String,
 }
 
+impl Client {
+    /// The URL of `key`, with the characters that a path cannot hold
+    /// encoded; a `/` in the key becomes `%2F`.
+    fn key_url(&self, key: &str) -> anyhow::Result<reqwest::Url> {
+        let mut url = reqwest::Url::parse(&self.base)
+            .with_context(|| format!("{} is not a URL", self.base))?;
+        url.path_segments_mut()
+            .map_err(|()| anyhow::anyhow!("{} cannot take a path", self.base))?
+            .pop_if_empty()
+            .push(key);
+        Ok(url)
+    }
+}
+
 impl ClientArgs {
     fn connect(&self) -> anyhow::Result<Client> {
         let ca = minikv::common::tls::read_pem(&self.tls_ca, "CA certificate")?;
@@ -294,6 +327,18 @@ fn main() -> ExitCode {
             client
                 .connect()
                 .and_then(|client| runtime.block_on(delete(&client, &key)))
+        }
+        Command::Backup { out, client } => {
+            init_client_logs();
+            client
+                .connect()
+                .and_then(|client| runtime.block_on(backup(&client, &out)))
+        }
+        Command::Restore { file, client } => {
+            init_client_logs();
+            client
+                .connect()
+                .and_then(|client| runtime.block_on(restore(&client, &file)))
         }
         Command::Certs(args) => certs(&args),
     };
@@ -383,7 +428,7 @@ async fn put(client: &Client, key: &str, file: &Path) -> anyhow::Result<()> {
     let value = std::fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
     let response = client
         .http
-        .post(format!("{}/{}", client.base, key))
+        .post(client.key_url(key)?)
         .header("authorization", &client.authorization)
         .body(value)
         .send()
@@ -401,7 +446,7 @@ async fn put(client: &Client, key: &str, file: &Path) -> anyhow::Result<()> {
 async fn get(client: &Client, key: &str, output: Option<&Path>) -> anyhow::Result<()> {
     let response = client
         .http
-        .get(format!("{}/{}", client.base, key))
+        .get(client.key_url(key)?)
         .header("authorization", &client.authorization)
         .send()
         .await
@@ -438,7 +483,7 @@ async fn get(client: &Client, key: &str, output: Option<&Path>) -> anyhow::Resul
 async fn delete(client: &Client, key: &str) -> anyhow::Result<()> {
     let response = client
         .http
-        .delete(format!("{}/{}", client.base, key))
+        .delete(client.key_url(key)?)
         .header("authorization", &client.authorization)
         .send()
         .await
@@ -449,6 +494,129 @@ async fn delete(client: &Client, key: &str) -> anyhow::Result<()> {
         bail!("DELETE {} failed: {}: {}", key, status, body.trim());
     }
     println!("DELETE {}: {}", key, status);
+    Ok(())
+}
+
+/// Lists the keys, then reads each one into the backup file. A key deleted
+/// meanwhile is left out; a key written meanwhile is saved as it is when it
+/// is read.
+async fn backup(client: &Client, out: &Path) -> anyhow::Result<()> {
+    let response = client
+        .http
+        .get(format!("{}/admin/keys", client.base))
+        .header("authorization", &client.authorization)
+        .send()
+        .await
+        .with_context(|| format!("cannot reach the coordinator at {}", client.base))?;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!("GET /admin/keys failed: {}: {}", status, body.trim());
+    }
+    let keys: Vec<&str> = body.lines().collect();
+
+    let name = out
+        .file_name()
+        .with_context(|| format!("{} is not a file name", out.display()))?;
+    let tmp = out.with_file_name(format!("{}.tmp", name.to_string_lossy()));
+    let file =
+        std::fs::File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+    let mut writer = minikv::backup::BackupWriter::new(std::io::BufWriter::new(file))?;
+    let mut deleted = 0;
+    for key in &keys {
+        let response = client
+            .http
+            .get(client.key_url(key)?)
+            .header("authorization", &client.authorization)
+            .send()
+            .await
+            .with_context(|| format!("cannot reach the coordinator at {}", client.base))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            deleted += 1;
+            continue;
+        }
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            bail!("GET {} failed: {}: {}", key, status, body.trim());
+        }
+        let value = response
+            .bytes()
+            .await
+            .with_context(|| format!("cannot read the value of {}", key))?;
+        writer.add(key, &value)?;
+    }
+    let (buffer, count) = writer.finish()?;
+    let file = buffer
+        .into_inner()
+        .map_err(|e| anyhow::anyhow!("cannot write {}: {}", tmp.display(), e.error()))?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, out)
+        .with_context(|| format!("cannot rename {} to {}", tmp.display(), out.display()))?;
+    if let Some(dir) = out.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    println!(
+        "backup: {} keys written to {}; {} deleted during the backup",
+        count,
+        out.display(),
+        deleted
+    );
+    Ok(())
+}
+
+fn open_backup(
+    file: &Path,
+) -> anyhow::Result<minikv::backup::BackupReader<std::io::BufReader<std::fs::File>>> {
+    let input =
+        std::fs::File::open(file).with_context(|| format!("cannot open {}", file.display()))?;
+    minikv::backup::BackupReader::new(std::io::BufReader::new(input))
+        .with_context(|| format!("cannot read {}", file.display()))
+}
+
+/// Reads the whole backup file to check it, then writes each key.
+async fn restore(client: &Client, file: &Path) -> anyhow::Result<()> {
+    let mut reader = open_backup(file)?;
+    let mut total = 0u64;
+    while reader
+        .next_key()
+        .with_context(|| format!("cannot read {}", file.display()))?
+        .is_some()
+    {
+        total += 1;
+    }
+
+    let mut reader = open_backup(file)?;
+    let mut restored = 0u64;
+    while let Some((key, value)) = reader.next_key()? {
+        let response = client
+            .http
+            .put(client.key_url(&key)?)
+            .header("authorization", &client.authorization)
+            .body(value)
+            .send()
+            .await
+            .with_context(|| {
+                format!(
+                    "cannot reach the coordinator at {}; {} of {} keys restored",
+                    client.base, restored, total
+                )
+            })?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            bail!(
+                "PUT {} failed: {}: {}; {} of {} keys restored",
+                key,
+                status,
+                body.trim(),
+                restored,
+                total
+            );
+        }
+        restored += 1;
+    }
+    println!("restore: {} keys written from {}", restored, file.display());
     Ok(())
 }
 

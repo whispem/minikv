@@ -407,6 +407,14 @@ impl ObjectStore {
         Err(ObjectError::Volume(failures.join("; ")))
     }
 
+    /// Every key, as of a linearizable read.
+    pub async fn list(&self) -> Result<Vec<String>, ObjectError> {
+        self.raft.read_barrier().await.map_err(consensus_error)?;
+        self.metadata
+            .list_keys()
+            .map_err(|e| ObjectError::Metadata(e.to_string()))
+    }
+
     /// Deletes `key`, whether or not it exists. The answer does not say
     /// whether it existed: the metadata of this coordinator may be behind
     /// the log, and two deletes of the same key may run at once.

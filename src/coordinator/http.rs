@@ -236,6 +236,7 @@ pub fn create_router(state: CoordState, guard: HttpGuard) -> Router {
             axum::routing::post(volume_heartbeat),
         )
         .route("/admin/status", axum::routing::get(admin_status))
+        .route("/admin/keys", axum::routing::get(admin_keys))
         .route("/metrics", axum::routing::get(metrics))
         .layer(DefaultBodyLimit::max(guard.max_value_bytes))
         .route_layer(middleware::from_fn_with_state(
@@ -335,6 +336,21 @@ async fn health_live() -> impl IntoResponse {
 /// The Raft state of this coordinator and what it sees of the cluster.
 /// `nb_s3_objects` counts every key of the metadata store, S3 or not; it is
 /// `null` when the store cannot be listed.
+/// Every key, one per line: keys hold no control character.
+async fn admin_keys(State(state): State<CoordState>) -> Response {
+    match state.objects.list().await {
+        Ok(keys) => {
+            let mut body = String::new();
+            for key in keys {
+                body.push_str(&key);
+                body.push('\n');
+            }
+            body.into_response()
+        }
+        Err(e) => e.into_response(),
+    }
+}
+
 async fn admin_status(State(state): State<CoordState>) -> impl IntoResponse {
     let role = match state.raft.get_role() {
         RaftRole::Leader => "Leader",
