@@ -119,7 +119,6 @@ services:
       - MINIKV_BIND=0.0.0.0:6000
       - MINIKV_GRPC=0.0.0.0:6001
       - MINIKV_DATA=/data/blobs
-      - MINIKV_WAL=/data/wal
       - MINIKV_COORDINATORS=https://coord-1:8000,https://coord-2:8000,https://coord-3:8000
       - MINIKV_ADVERTISE=https://volume-1:6001
     volumes:
@@ -155,7 +154,6 @@ services:
       - MINIKV_BIND=0.0.0.0:6000
       - MINIKV_GRPC=0.0.0.0:6001
       - MINIKV_DATA=/data/blobs
-      - MINIKV_WAL=/data/wal
       - MINIKV_COORDINATORS=https://coord-1:8000,https://coord-2:8000,https://coord-3:8000
       - MINIKV_ADVERTISE=https://volume-2:6001
     volumes:
@@ -191,7 +189,6 @@ services:
       - MINIKV_BIND=0.0.0.0:6000
       - MINIKV_GRPC=0.0.0.0:6001
       - MINIKV_DATA=/data/blobs
-      - MINIKV_WAL=/data/wal
       - MINIKV_COORDINATORS=https://coord-1:8000,https://coord-2:8000,https://coord-3:8000
       - MINIKV_ADVERTISE=https://volume-3:6001
     volumes:

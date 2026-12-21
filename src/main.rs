@@ -197,10 +197,6 @@ struct VolumeArgs {
     #[arg(long, env = "MINIKV_DATA", default_value = "./vol-data")]
     data: PathBuf,
 
-    /// Directory of the write-ahead log.
-    #[arg(long, env = "MINIKV_WAL", default_value = "./vol-wal")]
-    wal: PathBuf,
-
     /// HTTPS addresses of the coordinators (https://host:port or
     /// host:port), separated by commas.
     #[arg(
@@ -405,7 +401,6 @@ async fn run_volume(args: VolumeArgs) -> anyhow::Result<()> {
         grpc_addr: args.grpc,
         advertise_grpc: advertised_address(args.grpc, args.advertise),
         data_path: args.data,
-        wal_path: args.wal,
         coordinators,
         heartbeat_interval: Duration::from_millis(args.heartbeat_ms.max(50)),
         tls,

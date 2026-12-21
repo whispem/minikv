@@ -26,13 +26,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "wal"
-path = "fuzz_targets/wal.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "volume_store"
 path = "fuzz_targets/volume_store.rs"
 test = false

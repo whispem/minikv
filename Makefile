@@ -23,7 +23,7 @@ test:
 	cargo test --locked --release
 
 FUZZ_TIME ?= 60
-FUZZ_TARGETS = raft_storage raft_command wal volume_store client_input backup_file
+FUZZ_TARGETS = raft_storage raft_command volume_store client_input backup_file
 
 fuzz:
 	for target in $(FUZZ_TARGETS); do \

@@ -1,735 +1,889 @@
 //! Blob storage for a volume server.
 //!
-//! Values are appended to numbered segment files of 64 MiB: segment 123 is
-//! `23/01/seg_0123.blob` in the data directory. A record holds the key, the
-//! value and a CRC32
-//! that every read checks. An in-memory index maps each key to its current
-//! record, and a Bloom filter answers most lookups of absent keys.
+//! The data directory holds numbered segment files, `seg-0000000001.dat` and
+//! so on. A segment starts with [`SEGMENT_MAGIC`] and the format version
+//! (u32), then holds records, appended and fsynced one by one:
 //!
-//! Every put and delete is first appended to the write-ahead log (WAL), which
-//! the store never truncates. At startup, [`BlobStore::open`] rebuilds the
-//! index from the segments and the WAL.
+//! - put: tag 1 (u8), key length (u32), value length (u64), key, value,
+//!   CRC32 of everything before it in the record;
+//! - delete: tag 2, key length, value length 0, key, CRC32.
 //!
-//! Optional features, which the volume server does not use:
-//! - TTL: [`BlobStore::put_with_ttl`] sets an expiry that reads respect and
-//!   [`BlobStore::cleanup_expired`] applies. Expiries live in memory and in
-//!   index snapshots only: after a restart, a key keeps its expiry only if its
-//!   record has not changed since the last [`BlobStore::save_snapshot`].
+//! The segments are the log of the volume: at startup, [`BlobStore::open`]
+//! reads them in order and keeps, for each key, its last put unless a delete
+//! follows. An index in memory maps each key to its record. New records go to
+//! the last segment, and to a new one past [`SEGMENT_SIZE`].
 //!
-//! There is no compaction: the segments and the WAL only grow.
+//! A record cut short or followed only by zeros at the end of the last
+//! segment comes from an interrupted write, which was never acknowledged: it
+//! is dropped. A record that cannot be read anywhere else ends the reading of
+//! its segment; the store opens without the records after it, and reports
+//! the damage in [`BlobStore::damage`]. The volume keeps serving; `repair`
+//! copies the lost values back from other replicas.
+//!
+//! [`BlobStore::compact_segment`] rewrites the segments, oldest first: it copies the
+//! live records of a segment to the last one, fsyncs, then removes the
+//! segment. Removing the oldest segment first means that no record a removed
+//! delete applied to is left behind.
 
-use crate::common::{Result, blake3_hash};
-use crate::volume::index::{BlobLocation, Index};
-use crate::volume::wal::{Wal, WalEntry, WalOp};
-use bloomfilter::Bloom;
-use std::collections::{HashMap, VecDeque};
+use crate::common::config::MAX_VALUE_BYTES;
+use crate::common::{Result, blake3_hash, crc32};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-const BLOB_MAGIC: [u8; 4] = [0x42, 0x4C, 0x4F, 0x42];
-/// Magic of the LZ4-compressed records that 2.x wrote when compression was
-/// turned on in the library. 3.0.0 does not read them.
-const BLOB_MAGIC_COMPRESSED: [u8; 4] = [0x42, 0x4C, 0x4F, 0x43];
-const SEGMENT_SIZE: u64 = 64 * 1024 * 1024;
-const MAX_SEGMENTS: u64 = 1000;
-/// Magic, key length, stored value length and original value length.
-const HEADER_LEN: u64 = 4 + 4 + 8 + 8;
+pub const SEGMENT_MAGIC: [u8; 8] = *b"MKVSEG\0\0";
+pub const FORMAT_VERSION: u32 = 1;
+const SEGMENT_HEADER: u64 = 12;
+/// A segment takes no new record past this size.
+pub const SEGMENT_SIZE: u64 = 64 * 1024 * 1024;
+const RECORD_HEADER: u64 = 1 + 4 + 8;
 const CHECKSUM_LEN: u64 = 4;
+const TAG_PUT: u8 = 1;
+const TAG_DELETE: u8 = 2;
+/// Longest key a record may hold. Keys are blob ids, under 1100 bytes.
+pub const MAX_KEY_LEN: usize = 64 * 1024;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct StoreStats {
     pub total_keys: usize,
+    /// Bytes of the live values.
     pub total_bytes: u64,
-    pub active_segments: usize,
-    pub index_size: usize,
-    pub keys_with_ttl: usize,
+    /// Bytes of the segment files.
+    pub disk_bytes: u64,
+    pub segments: usize,
+}
+
+/// The record of a live key.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Location {
+    segment: u64,
+    offset: u64,
+    key_len: u64,
+    value_len: u64,
+}
+
+impl Location {
+    fn record_len(&self) -> u64 {
+        RECORD_HEADER + self.key_len + self.value_len + CHECKSUM_LEN
+    }
+}
+
+/// One live key, as [`BlobStore::inventory`] reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InventoryEntry {
+    pub key: String,
+    pub size: u64,
+    /// BLAKE3 of the value, or why the value could not be read.
+    pub blake3: std::result::Result<String, String>,
+}
+
+/// What [`BlobStore::compact_segment`] did.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct CompactReport {
+    pub segments_removed: u64,
+    pub bytes_before: u64,
+    pub bytes_after: u64,
+    /// Keys whose record could not be read: dropped, so that a repair copies
+    /// them back from another replica.
+    pub dropped: Vec<String>,
+}
+
+/// The last segment, where records are appended.
+struct Head {
+    segment: u64,
+    file: File,
+    len: u64,
 }
 
 pub struct BlobStore {
-    data_path: PathBuf,
-
-    index: Index,
-    bloom: Bloom<[u8; 32]>,
-    wal: Wal,
-    current_segment: u64,
-    current_offset: u64,
+    dir: PathBuf,
+    index: HashMap<String, Location>,
+    /// Length of each segment file.
+    segments: std::collections::BTreeMap<u64, u64>,
+    head: Head,
+    /// Set after a failed write: what reached the disk is unknown, so the
+    /// store takes no more writes until it is opened again.
+    failed: bool,
+    damage: Vec<String>,
 }
 
-/// A record found while scanning the segments.
-struct ScannedRecord {
-    location: BlobLocation,
-    checksum: u32,
+fn segment_path(dir: &Path, segment: u64) -> PathBuf {
+    dir.join(format!("seg-{:010}.dat", segment))
 }
 
-/// The records of each key, in the order they were written.
-type Records = HashMap<String, VecDeque<ScannedRecord>>;
+fn segment_number(path: &Path) -> Option<u64> {
+    path.file_name()?
+        .to_str()?
+        .strip_prefix("seg-")?
+        .strip_suffix(".dat")?
+        .parse()
+        .ok()
+}
 
-/// Where the scan of a segment stopped.
-enum SegmentEnd {
-    /// After its last record.
-    Clean(u64),
-    /// At a record cut short or unreadable.
-    Damaged(u64),
+fn sync_dir(dir: &Path) -> Result<()> {
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+fn corrupted(message: String) -> crate::Error {
+    crate::Error::Corrupted(message)
+}
+
+fn segment_header() -> [u8; SEGMENT_HEADER as usize] {
+    let mut header = [0u8; SEGMENT_HEADER as usize];
+    header[..8].copy_from_slice(&SEGMENT_MAGIC);
+    header[8..].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+    header
+}
+
+/// The bytes of a record.
+fn encode_record(tag: u8, key: &str, value: &[u8]) -> Vec<u8> {
+    let mut record = Vec::with_capacity(
+        RECORD_HEADER as usize + key.len() + value.len() + CHECKSUM_LEN as usize,
+    );
+    record.push(tag);
+    record.extend_from_slice(&(key.len() as u32).to_le_bytes());
+    record.extend_from_slice(&(value.len() as u64).to_le_bytes());
+    record.extend_from_slice(key.as_bytes());
+    record.extend_from_slice(value);
+    let checksum = crc32(&record);
+    record.extend_from_slice(&checksum.to_le_bytes());
+    record
+}
+
+/// A record read from a segment.
+struct Record {
+    tag: u8,
+    key: String,
+    value: Vec<u8>,
+}
+
+/// Why reading a record stopped.
+enum ReadStop {
+    /// The file ends inside the record.
+    CutShort,
+    /// The record is not valid.
+    Unreadable(String),
+    Io(std::io::Error),
+}
+
+fn read_exact(reader: &mut impl Read, buffer: &mut [u8]) -> std::result::Result<(), ReadStop> {
+    reader.read_exact(buffer).map_err(|e| match e.kind() {
+        ErrorKind::UnexpectedEof => ReadStop::CutShort,
+        _ => ReadStop::Io(e),
+    })
+}
+
+/// Reads the record at the position of `reader`, which ends at `file_len`.
+fn read_record(reader: &mut impl Read, remaining: u64) -> std::result::Result<Record, ReadStop> {
+    let mut header = [0u8; RECORD_HEADER as usize];
+    read_exact(reader, &mut header)?;
+    let tag = header[0];
+    let mut word = [0u8; 4];
+    word.copy_from_slice(&header[1..5]);
+    let key_len = u32::from_le_bytes(word) as u64;
+    let mut long = [0u8; 8];
+    long.copy_from_slice(&header[5..13]);
+    let value_len = u64::from_le_bytes(long);
+    if tag != TAG_PUT && tag != TAG_DELETE {
+        return Err(ReadStop::Unreadable(format!("unknown record tag {}", tag)));
+    }
+    if key_len as usize > MAX_KEY_LEN
+        || value_len > MAX_VALUE_BYTES as u64
+        || (tag == TAG_DELETE && value_len != 0)
+    {
+        return Err(ReadStop::Unreadable(format!(
+            "impossible lengths: key {}, value {}",
+            key_len, value_len
+        )));
+    }
+    if RECORD_HEADER + key_len + value_len + CHECKSUM_LEN > remaining {
+        return Err(ReadStop::CutShort);
+    }
+    let mut key = vec![0u8; key_len as usize];
+    read_exact(reader, &mut key)?;
+    let mut value = vec![0u8; value_len as usize];
+    read_exact(reader, &mut value)?;
+    let mut checksum = [0u8; 4];
+    read_exact(reader, &mut checksum)?;
+
+    let mut hasher = crc32fast::Hasher::new();
+    hasher.update(&header);
+    hasher.update(&key);
+    hasher.update(&value);
+    if hasher.finalize() != u32::from_le_bytes(checksum) {
+        return Err(ReadStop::Unreadable("checksum mismatch".into()));
+    }
+    let key =
+        String::from_utf8(key).map_err(|_| ReadStop::Unreadable("key is not UTF-8".into()))?;
+    Ok(Record { tag, key, value })
+}
+
+/// Whether every byte from the position of `reader` to the end is zero: a
+/// filesystem may extend a file with zeros before a write lands.
+fn only_zeros(reader: &mut impl Read) -> std::io::Result<bool> {
+    let mut buffer = [0u8; 8192];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(true);
+        }
+        if buffer[..read].iter().any(|&b| b != 0) {
+            return Ok(false);
+        }
+    }
 }
 
 impl BlobStore {
-    /// Opens the store and rebuilds its index from the segments and the WAL.
-    ///
-    /// Each segment record comes from a put and is written right after the
-    /// put's WAL entry, and the WAL is never truncated. Replaying the WAL
-    /// therefore gives each put the next record of its key that holds its
-    /// value, and each delete removes its key. A put without such a record was
-    /// interrupted before its segment write and never acknowledged: its key
-    /// keeps its previous state. Records that the WAL does not cover, because
-    /// it was lost or damaged, are kept, the last one of each key winning,
-    /// since dropping them could lose data. A segment that ends with a record
-    /// cut short is read up to that record, and new records go to a new
-    /// segment.
-    ///
-    /// An index snapshot, if one exists, only brings back the expiry of the
-    /// keys whose record has not changed since it was saved.
-    pub fn open(data_path: &Path, wal_path: &Path) -> Result<Self> {
-        fs::create_dir_all(data_path)?;
-        fs::create_dir_all(wal_path)?;
-
-        let (mut records, (current_segment, current_offset)) = Self::scan_segments(data_path)?;
-
-        let wal_file = wal_path.join("wal.log");
-        let wal = Wal::open(&wal_file)?;
-
-        // The state of every key the WAL mentions: `None` once deleted.
-        let mut state: HashMap<String, Option<BlobLocation>> = HashMap::new();
-        let mut interrupted = 0usize;
-        let mut skipped = 0usize;
-        Wal::replay(&wal_file, |entry: WalEntry| {
-            match entry.op {
-                WalOp::Put { key, value } => {
-                    let checksum = record_checksum(key.as_bytes(), &value, value.len() as u64);
-                    let record = records.get_mut(&key).and_then(|queue| {
-                        let position = queue.iter().position(|r| r.checksum == checksum)?;
-                        // The earlier records of this key were written before
-                        // this put's record, which supersedes them.
-                        skipped += position;
-                        queue.drain(..position);
-                        queue.pop_front()
-                    });
-                    match record {
-                        Some(record) => {
-                            let mut location = record.location;
-                            location.blake3 = blake3_hash(&value);
-                            state.insert(key, Some(location));
-                        }
-                        None => interrupted += 1,
-                    }
-                }
-                WalOp::Delete { key } => {
-                    state.insert(key, None);
-                }
-            }
-            Ok(())
-        })?;
-
-        let mut uncovered = 0usize;
-        for (key, mut queue) in records {
-            let Some(record) = queue.pop_back() else {
-                continue;
-            };
-            uncovered += queue.len() + 1;
-            let mut location = record.location;
-            location.blake3 = match Self::read_record(data_path, &location) {
-                Ok(Some(value)) => blake3_hash(&value),
-                _ => String::new(),
-            };
-            state.insert(key, Some(location));
-        }
-        if interrupted > 0 {
-            tracing::warn!(
-                "{} put(s) of the WAL have no segment record: interrupted before their \
-                 segment write, they are ignored",
-                interrupted
-            );
-        }
-        if skipped > 0 {
-            tracing::warn!(
-                "{} segment record(s) match no put of the WAL: ignored",
-                skipped
-            );
-        }
-        if uncovered > 0 {
-            tracing::warn!(
-                "{} segment record(s) are missing from the WAL: kept, the last one of \
-                 each key winning",
-                uncovered
-            );
-        }
-
-        let snapshot_path = data_path.join("index.snap");
-        if snapshot_path.exists() {
-            match Index::load_snapshot(&snapshot_path) {
-                Ok(snapshot) => {
-                    for (key, saved) in snapshot.iter() {
-                        if let Some(Some(location)) = state.get_mut(key)
-                            && location.segment() == saved.segment()
-                            && location.offset == saved.offset
-                        {
-                            location.expires_at = saved.expires_at;
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Ignoring the index snapshot {}: {}",
-                        snapshot_path.display(),
-                        e
-                    )
-                }
+    /// Opens the store in `dir` and rebuilds its index from the segments.
+    pub fn open(dir: &Path) -> Result<Self> {
+        fs::create_dir_all(dir)?;
+        let mut numbers = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if let Some(number) = segment_number(&path) {
+                numbers.push(number);
+            } else if path.is_dir() || path.extension().is_some_and(|ext| ext == "blob") {
+                return Err(corrupted(format!(
+                    "{} holds data of minikv 2.x, which 3.0.0 does not read; read it with \
+                     minikv 2.0.2",
+                    dir.display()
+                )));
             }
         }
+        numbers.sort_unstable();
 
-        let mut index = Index::new();
-        let mut bloom = Bloom::new_for_fp_rate(100_000, 0.01)
-            .map_err(|e| crate::Error::Internal(format!("bloom filter: {}", e)))?;
-        for (key, location) in state {
-            if let Some(location) = location {
-                bloom.set(&bloom_key(&key));
-                index.insert(key, location);
+        let mut index = HashMap::new();
+        let mut segments = std::collections::BTreeMap::new();
+        let mut damage = Vec::new();
+        let mut head = None;
+        for (position, &segment) in numbers.iter().enumerate() {
+            let last = position + 1 == numbers.len();
+            let path = segment_path(dir, segment);
+            let end = Self::load_segment(segment, &path, last, &mut index, &mut damage)?;
+            segments.insert(segment, end.len);
+            if last && end.clean {
+                let file = OpenOptions::new().read(true).write(true).open(&path)?;
+                head = Some(Head {
+                    segment,
+                    file,
+                    len: end.len,
+                });
             }
         }
+        let head = match head {
+            Some(head) => head,
+            None => {
+                let next = numbers.last().map_or(1, |n| n + 1);
+                let head = Self::create_segment(dir, next)?;
+                segments.insert(next, head.len);
+                head
+            }
+        };
 
         Ok(Self {
-            data_path: data_path.to_path_buf(),
-
+            dir: dir.to_path_buf(),
             index,
-            bloom,
-            wal,
-            current_segment,
-            current_offset,
+            segments,
+            head,
+            failed: false,
+            damage,
         })
     }
 
-    pub fn put_with_ttl(&mut self, key: &str, value: &[u8], ttl_ms: Option<u64>) -> Result<()> {
-        self.wal.append_put(key, value)?;
-        self.bloom.set(&bloom_key(key));
-
-        let mut location = self.write_blob(key, value)?;
-
-        if let Some(ttl) = ttl_ms {
-            let now = crate::common::utils::timestamp_now_millis();
-            location.expires_at = Some(now + ttl);
+    /// Reads one segment into `index`. The last segment loses a torn tail;
+    /// any segment stops at an unreadable record.
+    fn load_segment(
+        segment: u64,
+        path: &Path,
+        last: bool,
+        index: &mut HashMap<String, Location>,
+        damage: &mut Vec<String>,
+    ) -> Result<SegmentEnd> {
+        let mut file = OpenOptions::new().read(true).write(last).open(path)?;
+        let file_len = file.metadata()?.len();
+        let mut reader = BufReader::new(&file);
+        let mut header = [0u8; SEGMENT_HEADER as usize];
+        let header_read = reader.read_exact(&mut header);
+        if header_read.is_err() || header != segment_header() {
+            let fresh = file_len < SEGMENT_HEADER && segment_header().starts_with(&fs::read(path)?);
+            if last && fresh {
+                // A crash interrupted the creation of this segment.
+                drop(reader);
+                file.set_len(0)?;
+                file.write_all(&segment_header())?;
+                file.sync_all()?;
+                return Ok(SegmentEnd {
+                    len: SEGMENT_HEADER,
+                    clean: true,
+                });
+            }
+            if header[..8] == SEGMENT_MAGIC {
+                return Err(corrupted(format!(
+                    "{} has format version {}; this minikv reads version {}",
+                    path.display(),
+                    u32::from_le_bytes([header[8], header[9], header[10], header[11]]),
+                    FORMAT_VERSION
+                )));
+            }
+            damage.push(format!(
+                "{}: the segment header is unreadable",
+                path.display()
+            ));
+            tracing::error!(
+                "{}: the segment header is unreadable; segment ignored",
+                path.display()
+            );
+            return Ok(SegmentEnd {
+                len: file_len,
+                clean: false,
+            });
         }
 
-        self.index.insert(key.to_string(), location);
+        let mut offset = SEGMENT_HEADER;
+        while offset < file_len {
+            match read_record(&mut reader, file_len - offset) {
+                Ok(record) => {
+                    let key_len = record.key.len() as u64;
+                    let value_len = record.value.len() as u64;
+                    match record.tag {
+                        TAG_PUT => {
+                            index.insert(
+                                record.key,
+                                Location {
+                                    segment,
+                                    offset,
+                                    key_len,
+                                    value_len,
+                                },
+                            );
+                        }
+                        _ => {
+                            index.remove(&record.key);
+                        }
+                    }
+                    offset += RECORD_HEADER + key_len + value_len + CHECKSUM_LEN;
+                }
+                Err(ReadStop::Io(e)) => return Err(e.into()),
+                Err(stop) => {
+                    reader.seek(SeekFrom::Start(offset))?;
+                    let torn = matches!(stop, ReadStop::CutShort) || only_zeros(&mut reader)?;
+                    if last && torn {
+                        tracing::warn!(
+                            "{}: the record at offset {} was cut short by a crash; dropped",
+                            path.display(),
+                            offset
+                        );
+                        drop(reader);
+                        file.set_len(offset)?;
+                        file.sync_all()?;
+                        return Ok(SegmentEnd {
+                            len: offset,
+                            clean: true,
+                        });
+                    }
+                    let reason = match stop {
+                        ReadStop::Unreadable(reason) => reason,
+                        _ => "cut short".to_string(),
+                    };
+                    let message = format!(
+                        "{}: unreadable record at offset {} ({}); the {} bytes after it are \
+                         ignored",
+                        path.display(),
+                        offset,
+                        reason,
+                        file_len - offset
+                    );
+                    tracing::error!("{}", message);
+                    damage.push(message);
+                    return Ok(SegmentEnd {
+                        len: file_len,
+                        clean: false,
+                    });
+                }
+            }
+        }
+        Ok(SegmentEnd {
+            len: file_len,
+            clean: true,
+        })
+    }
+
+    fn create_segment(dir: &Path, segment: u64) -> Result<Head> {
+        let path = segment_path(dir, segment);
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        file.write_all(&segment_header())?;
+        file.sync_all()?;
+        sync_dir(dir)?;
+        Ok(Head {
+            segment,
+            file,
+            len: SEGMENT_HEADER,
+        })
+    }
+
+    /// Damage found when the store opened.
+    pub fn damage(&self) -> &[String] {
+        &self.damage
+    }
+
+    fn check_writable(&self) -> Result<()> {
+        if self.failed {
+            return Err(crate::Error::Internal(format!(
+                "{}: an earlier write failed; restart the volume",
+                self.dir.display()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Appends `record` to the last segment, or to a new one if the last is
+    /// full, and fsyncs it when `sync`. Returns where it starts.
+    fn append(&mut self, record: &[u8], sync: bool) -> Result<(u64, u64)> {
+        self.check_writable()?;
+        if self.head.len >= SEGMENT_SIZE {
+            self.roll()?;
+        }
+        let offset = self.head.len;
+        let written = self
+            .head
+            .file
+            .seek(SeekFrom::Start(offset))
+            .and_then(|_| self.head.file.write_all(record))
+            .and_then(|()| {
+                if sync {
+                    self.head.file.sync_data()
+                } else {
+                    Ok(())
+                }
+            });
+        if let Err(e) = written {
+            self.failed = true;
+            return Err(e.into());
+        }
+        self.head.len += record.len() as u64;
+        self.segments.insert(self.head.segment, self.head.len);
+        Ok((self.head.segment, offset))
+    }
+
+    fn sync_head(&mut self) -> Result<()> {
+        if let Err(e) = self.head.file.sync_data() {
+            self.failed = true;
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
+    /// Starts a new last segment.
+    fn roll(&mut self) -> Result<()> {
+        self.check_writable()?;
+        let next = self.head.segment + 1;
+        match Self::create_segment(&self.dir, next) {
+            Ok(head) => {
+                self.head = head;
+                self.segments.insert(next, SEGMENT_HEADER);
+                Ok(())
+            }
+            Err(e) => {
+                self.failed = true;
+                Err(e)
+            }
+        }
+    }
+
+    fn check_lengths(key: &str, value: &[u8]) -> Result<()> {
+        if key.is_empty() || key.len() > MAX_KEY_LEN || value.len() > MAX_VALUE_BYTES {
+            return Err(crate::Error::InvalidConfig(format!(
+                "a key of {} bytes with a value of {} bytes is over the limits",
+                key.len(),
+                value.len()
+            )));
+        }
         Ok(())
     }
 
     pub fn put(&mut self, key: &str, value: &[u8]) -> Result<()> {
-        self.put_with_ttl(key, value, None)
+        Self::check_lengths(key, value)?;
+        let record = encode_record(TAG_PUT, key, value);
+        let (segment, offset) = self.append(&record, true)?;
+        self.index.insert(
+            key.to_string(),
+            Location {
+                segment,
+                offset,
+                key_len: key.len() as u64,
+                value_len: value.len() as u64,
+            },
+        );
+        Ok(())
     }
 
-    pub fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        if !self.bloom.check(&bloom_key(key)) {
-            return Ok(None);
-        }
-
-        match self.index.get_if_valid(key) {
-            Some(loc) => self.read_blob(loc),
-            None => Ok(None),
-        }
-    }
-
+    /// Deletes `key`; nothing is written if the key does not exist.
     pub fn delete(&mut self, key: &str) -> Result<()> {
-        self.wal.append_delete(key)?;
+        if !self.index.contains_key(key) {
+            return Ok(());
+        }
+        Self::check_lengths(key, &[])?;
+        let record = encode_record(TAG_DELETE, key, &[]);
+        self.append(&record, true)?;
         self.index.remove(key);
         Ok(())
     }
 
-    /// Writes the index, with the expiries, and the Bloom filter to the data
-    /// directory. [`open`](Self::open) only reads the expiries back.
-    pub fn save_snapshot(&self) -> Result<()> {
-        let snapshot_path = self.data_path.join("index.snap");
-        self.index.save_snapshot(&snapshot_path)?;
-        let bloom_path = self.data_path.join("bloom.filter");
-        let mut f = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&bloom_path)?;
-        f.write_all(&self.bloom.to_bytes())?;
-        f.sync_all()?;
-        Ok(())
-    }
-
-    /// Removes the expired keys from the index. The removal is not logged:
-    /// after a restart, such a key is back, without its expiry unless a
-    /// snapshot restores it.
-    pub fn cleanup_expired(&mut self) -> usize {
-        self.index.cleanup_expired()
-    }
-
-    pub fn get_ttl(&self, key: &str) -> Option<u64> {
-        if let Some(loc) = self.index.get(key)
-            && let Some(expires_at) = loc.expires_at
-        {
-            let now = crate::common::utils::timestamp_now_millis();
-            if now < expires_at {
-                return Some(expires_at - now);
-            }
+    pub fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        match self.index.get(key) {
+            Some(location) => self.read_value(key, location).map(Some),
+            None => Ok(None),
         }
-        None
     }
 
     pub fn exists(&self, key: &str) -> bool {
-        self.index.get_if_valid(key).is_some()
+        self.index.contains_key(key)
+    }
+
+    /// The value of the record at `location`, once its checksum and key are
+    /// checked.
+    fn read_value(&self, key: &str, location: &Location) -> Result<Vec<u8>> {
+        let path = segment_path(&self.dir, location.segment);
+        let mut file = File::open(&path)?;
+        file.seek(SeekFrom::Start(location.offset))?;
+        let mut reader = BufReader::new(file);
+        match read_record(&mut reader, location.record_len()) {
+            Ok(record) if record.tag == TAG_PUT && record.key == key => Ok(record.value),
+            Ok(_) => Err(corrupted(format!(
+                "{} at offset {}: the record is not the put of {}",
+                path.display(),
+                location.offset,
+                key
+            ))),
+            Err(ReadStop::Io(e)) => Err(e.into()),
+            Err(ReadStop::CutShort) => Err(corrupted(format!(
+                "{} at offset {}: the record of {} is cut short",
+                path.display(),
+                location.offset,
+                key
+            ))),
+            Err(ReadStop::Unreadable(reason)) => Err(crate::Error::ChecksumMismatch {
+                expected: format!("a valid record of {}", key),
+                actual: format!(
+                    "{} at offset {}: {}",
+                    path.display(),
+                    location.offset,
+                    reason
+                ),
+            }),
+        }
     }
 
     pub fn stats(&self) -> StoreStats {
-        let total_bytes: u64 = self.index.iter().map(|(_, loc)| loc.size).sum();
-        let keys_with_ttl = self.index.keys_with_ttl().len();
         StoreStats {
             total_keys: self.index.len(),
-            total_bytes,
-            active_segments: (self.current_segment + 1) as usize,
-            index_size: self.index.len(),
-            keys_with_ttl,
+            total_bytes: self.index.values().map(|l| l.value_len).sum(),
+            disk_bytes: self.segments.values().sum(),
+            segments: self.segments.len(),
         }
     }
 
-    fn write_blob(&mut self, key: &str, value: &[u8]) -> Result<BlobLocation> {
-        if self.current_offset > SEGMENT_SIZE {
-            self.current_segment += 1;
-            self.current_offset = 0;
-            if self.current_segment >= MAX_SEGMENTS {
-                return Err(crate::Error::Internal("Max segments reached".into()));
-            }
-        }
-
-        let (location, bytes_written) = self.write_blob_to_segment(
-            &self.data_path,
-            self.current_segment,
-            self.current_offset,
-            key,
-            value,
-        )?;
-        self.current_offset = location.offset + bytes_written;
-        Ok(location)
+    /// The live keys, sorted.
+    pub fn keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.index.keys().cloned().collect();
+        keys.sort_unstable();
+        keys
     }
 
-    fn write_blob_to_segment(
-        &self,
-        base_path: &Path,
-        segment: u64,
-        offset: u64,
-        key: &str,
-        value: &[u8],
-    ) -> Result<(BlobLocation, u64)> {
-        let segment_file = segment_path(base_path, segment);
-        let created = !segment_file.exists();
-        if let Some(segment_dir) = segment_file.parent() {
-            fs::create_dir_all(segment_dir)?;
+    /// Reads the value of `key` and returns its size and BLAKE3, or why it
+    /// could not be read. `None` if the key does not exist.
+    pub fn inventory(&self, key: &str) -> Option<InventoryEntry> {
+        let location = self.index.get(key)?;
+        Some(InventoryEntry {
+            key: key.to_string(),
+            size: location.value_len,
+            blake3: self
+                .read_value(key, location)
+                .map(|value| blake3_hash(&value))
+                .map_err(|e| e.to_string()),
+        })
+    }
+
+    /// Ends the last segment, so that every segment that holds records
+    /// becomes one that [`compact_segment`](Self::compact_segment) can
+    /// rewrite. Returns those segments, oldest first.
+    pub fn seal(&mut self) -> Result<Vec<u64>> {
+        if self.head.len > SEGMENT_HEADER {
+            self.roll()?;
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .read(true)
-            .truncate(false)
-            .open(&segment_file)?;
-        file.seek(SeekFrom::Start(offset))?;
-        let mut writer = BufWriter::new(&file);
+        let head = self.head.segment;
+        Ok(self
+            .segments
+            .keys()
+            .copied()
+            .filter(|&s| s < head)
+            .collect())
+    }
 
-        let write_value = value;
-        writer.write_all(&BLOB_MAGIC)?;
+    /// Copies the live records of `segment` to the last segment, fsyncs, and
+    /// removes `segment`. `segment` must be the oldest one: a delete it holds
+    /// may apply to a record of an older segment, which must be gone first.
+    pub fn compact_segment(&mut self, segment: u64) -> Result<CompactReport> {
+        self.check_writable()?;
+        if self.segments.keys().next() != Some(&segment) || segment == self.head.segment {
+            return Err(crate::Error::Internal(format!(
+                "segment {} is not the oldest sealed segment",
+                segment
+            )));
+        }
+        let before = self.segments.get(&segment).copied().unwrap_or(0);
+        let mut live: Vec<(String, Location)> = self
+            .index
+            .iter()
+            .filter(|(_, location)| location.segment == segment)
+            .map(|(key, location)| (key.clone(), *location))
+            .collect();
+        live.sort_by_key(|(_, location)| location.offset);
 
-        writer.write_all(&(key.len() as u32).to_le_bytes())?;
-        writer.write_all(&(write_value.len() as u64).to_le_bytes())?;
-        writer.write_all(&(value.len() as u64).to_le_bytes())?;
-        writer.write_all(key.as_bytes())?;
-        writer.write_all(write_value)?;
-
-        let checksum = record_checksum(key.as_bytes(), write_value, value.len() as u64);
-        writer.write_all(&checksum.to_le_bytes())?;
-        writer.flush()?;
-
-        file.sync_all()?;
-        if created {
-            // The new file, and the directories made for it, must survive a
-            // crash along with the record.
-            let mut dir = segment_file.parent();
-            while let Some(path) = dir {
-                File::open(path)?.sync_all()?;
-                if path == base_path {
-                    break;
+        let mut report = CompactReport {
+            segments_removed: 1,
+            bytes_before: before,
+            ..CompactReport::default()
+        };
+        let mut moved = Vec::new();
+        for (key, location) in live {
+            match self.read_value(&key, &location) {
+                Ok(value) => {
+                    let record = encode_record(TAG_PUT, &key, &value);
+                    let (to_segment, offset) = self.append(&record, false)?;
+                    report.bytes_after += record.len() as u64;
+                    moved.push((
+                        key,
+                        Location {
+                            segment: to_segment,
+                            offset,
+                            ..location
+                        },
+                    ));
                 }
-                dir = path.parent();
-            }
-        }
-
-        let bytes_written = HEADER_LEN + key.len() as u64 + write_value.len() as u64 + CHECKSUM_LEN;
-
-        let blake3 = blake3_hash(value);
-        Ok((
-            BlobLocation {
-                shard: segment,
-                offset,
-                size: value.len() as u64,
-                blake3,
-                expires_at: None,
-            },
-            bytes_written,
-        ))
-    }
-
-    fn read_blob(&self, location: &BlobLocation) -> Result<Option<Vec<u8>>> {
-        Self::read_record(&self.data_path, location)
-    }
-
-    /// The value of the record at `location`, once its CRC32 is checked.
-    /// `None` when the segment file does not exist.
-    fn read_record(data_path: &Path, location: &BlobLocation) -> Result<Option<Vec<u8>>> {
-        let segment_file = segment_path(data_path, location.segment());
-        if !segment_file.exists() {
-            return Ok(None);
-        }
-
-        let file = File::open(&segment_file)?;
-        let mut reader = BufReader::new(file);
-        reader.seek(SeekFrom::Start(location.offset))?;
-
-        let mut magic = [0u8; 4];
-        reader.read_exact(&mut magic)?;
-
-        if magic == BLOB_MAGIC_COMPRESSED {
-            return Err(compressed_record(&segment_file, location.offset));
-        }
-        if magic != BLOB_MAGIC {
-            return Err(crate::Error::Corrupted("Invalid blob magic".into()));
-        }
-
-        let mut key_len_bytes = [0u8; 4];
-        reader.read_exact(&mut key_len_bytes)?;
-        let key_len = u32::from_le_bytes(key_len_bytes) as usize;
-
-        let mut val_len_bytes = [0u8; 8];
-        reader.read_exact(&mut val_len_bytes)?;
-        let val_len = u64::from_le_bytes(val_len_bytes) as usize;
-
-        let mut orig_len_bytes = [0u8; 8];
-        reader.read_exact(&mut orig_len_bytes)?;
-        let orig_len = u64::from_le_bytes(orig_len_bytes) as usize;
-
-        let mut key_bytes = vec![0u8; key_len];
-        reader.read_exact(&mut key_bytes)?;
-        let mut value = vec![0u8; val_len];
-        reader.read_exact(&mut value)?;
-
-        let mut checksum_bytes = [0u8; 4];
-        reader.read_exact(&mut checksum_bytes)?;
-        let stored_checksum = u32::from_le_bytes(checksum_bytes);
-        let computed_checksum = record_checksum(&key_bytes, &value, orig_len as u64);
-
-        if computed_checksum != stored_checksum {
-            return Err(crate::Error::ChecksumMismatch {
-                expected: format!("{:08x}", stored_checksum),
-                actual: format!("{:08x}", computed_checksum),
-            });
-        }
-
-        Ok(Some(value))
-    }
-
-    /// Scans every segment, in segment order. Returns the records of each key
-    /// and the segment and offset where the next record goes.
-    fn scan_segments(data_path: &Path) -> Result<(Records, (u64, u64))> {
-        let mut records = Records::new();
-        let mut next = (0, 0);
-        for (segment, path) in Self::segment_files(data_path)? {
-            next = match Self::scan_segment(segment, &path, &mut records)? {
-                SegmentEnd::Clean(end) => (segment, end),
-                SegmentEnd::Damaged(at) => {
-                    tracing::warn!(
-                        "{} ends with a record cut short or unreadable at offset {}: \
-                         the rest of the file is ignored",
-                        path.display(),
-                        at
-                    );
-                    (segment + 1, 0)
-                }
-            };
-        }
-        Ok((records, next))
-    }
-
-    /// The segment files of the data directory, sorted by segment number.
-    fn segment_files(data_path: &Path) -> Result<Vec<(u64, PathBuf)>> {
-        let mut files = Vec::new();
-        for first in fs::read_dir(data_path)? {
-            let first = first?.path();
-            if !first.is_dir() {
-                continue;
-            }
-            for second in fs::read_dir(&first)? {
-                let second = second?.path();
-                if !second.is_dir() {
-                    continue;
-                }
-                for file in fs::read_dir(&second)? {
-                    let path = file?.path();
-                    let segment = path
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .and_then(|name| name.strip_prefix("seg_"))
-                        .and_then(|name| name.strip_suffix(".blob"))
-                        .and_then(|number| number.parse::<u64>().ok());
-                    if let Some(segment) = segment {
-                        files.push((segment, path));
-                    }
+                Err(e) => {
+                    tracing::error!("Compaction of segment {} drops {}: {}", segment, key, e);
+                    report.dropped.push(key);
                 }
             }
         }
-        files.sort();
-        Ok(files)
-    }
-
-    /// Adds the records of one segment file to `records`.
-    fn scan_segment(segment: u64, path: &Path, records: &mut Records) -> Result<SegmentEnd> {
-        let file = File::open(path)?;
-        let length = file.metadata()?.len();
-        let mut reader = BufReader::new(file);
-        let mut offset = 0u64;
-
-        while offset < length {
-            if length - offset < HEADER_LEN {
-                return Ok(SegmentEnd::Damaged(offset));
+        // The copies may have started new segments: sync them all.
+        let touched: Vec<u64> = moved.iter().map(|(_, l)| l.segment).collect();
+        for touched_segment in touched {
+            if touched_segment != self.head.segment {
+                File::open(segment_path(&self.dir, touched_segment))?.sync_data()?;
             }
-            let mut header = [0u8; HEADER_LEN as usize];
-            reader.read_exact(&mut header)?;
-            let magic = [header[0], header[1], header[2], header[3]];
-            if magic == BLOB_MAGIC_COMPRESSED {
-                return Err(compressed_record(path, offset));
-            }
-            if magic != BLOB_MAGIC {
-                return Ok(SegmentEnd::Damaged(offset));
-            }
-            let key_len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as u64;
-            let stored_len = u64::from_le_bytes([
-                header[8], header[9], header[10], header[11], header[12], header[13], header[14],
-                header[15],
-            ]);
-            let original_len = u64::from_le_bytes([
-                header[16], header[17], header[18], header[19], header[20], header[21], header[22],
-                header[23],
-            ]);
-
-            let end = HEADER_LEN
-                .checked_add(key_len)
-                .and_then(|n| n.checked_add(stored_len))
-                .and_then(|n| n.checked_add(CHECKSUM_LEN))
-                .and_then(|n| n.checked_add(offset));
-            let Some(end) = end.filter(|&end| end <= length) else {
-                return Ok(SegmentEnd::Damaged(offset));
-            };
-
-            let mut key = vec![0u8; key_len as usize];
-            reader.read_exact(&mut key)?;
-            reader.seek_relative(stored_len as i64)?;
-            let mut checksum = [0u8; 4];
-            reader.read_exact(&mut checksum)?;
-
-            records
-                .entry(String::from_utf8_lossy(&key).into_owned())
-                .or_default()
-                .push_back(ScannedRecord {
-                    location: BlobLocation {
-                        shard: segment,
-                        offset,
-                        size: original_len,
-                        blake3: String::new(),
-                        expires_at: None,
-                    },
-                    checksum: u32::from_le_bytes(checksum),
-                });
-            offset = end;
         }
-
-        Ok(SegmentEnd::Clean(offset))
+        self.sync_head()?;
+        for (key, location) in moved {
+            self.index.insert(key, location);
+        }
+        for key in &report.dropped {
+            self.index.remove(key);
+        }
+        fs::remove_file(segment_path(&self.dir, segment))?;
+        sync_dir(&self.dir)?;
+        self.segments.remove(&segment);
+        Ok(report)
     }
 }
 
-fn compressed_record(path: &Path, offset: u64) -> crate::Error {
-    crate::Error::Corrupted(format!(
-        "{} holds an LZ4-compressed record at offset {}: minikv 3.0.0 does not read \
-         them; read the volume with minikv 2.0.2",
-        path.display(),
-        offset
-    ))
-}
-
-/// Segment `n` is `{n % 100}/{n / 100}/seg_{n}.blob` under `base`, with
-/// two-digit directory names and a four-digit file number.
-fn segment_path(base: &Path, segment: u64) -> PathBuf {
-    base.join(format!("{:02}", segment % 100))
-        .join(format!("{:02}", segment / 100))
-        .join(format!("seg_{:04}.blob", segment))
-}
-
-/// CRC32 of a record as laid out on disk: key length, stored value length,
-/// original value length, key and stored value.
-fn record_checksum(key: &[u8], stored: &[u8], original_len: u64) -> u32 {
-    let mut hasher = crc32fast::Hasher::new();
-    hasher.update(&(key.len() as u32).to_le_bytes());
-    hasher.update(&(stored.len() as u64).to_le_bytes());
-    hasher.update(&original_len.to_le_bytes());
-    hasher.update(key);
-    hasher.update(stored);
-    hasher.finalize()
-}
-
-/// The Bloom filter entry of `key`: its BLAKE3 digest.
-fn bloom_key(key: &str) -> [u8; 32] {
-    *blake3::hash(key.as_bytes()).as_bytes()
+/// Where the reading of a segment stopped.
+struct SegmentEnd {
+    len: u64,
+    /// The whole file was read, or only a torn tail was dropped.
+    clean: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::{TempDir, tempdir};
-
-    fn open(dir: &TempDir) -> BlobStore {
-        BlobStore::open(&dir.path().join("data"), &dir.path().join("wal")).unwrap()
-    }
+    use tempfile::tempdir;
 
     fn value(store: &BlobStore, key: &str) -> Option<Vec<u8>> {
         store.get(key).unwrap()
     }
 
-    #[test]
-    fn record_checksum_covers_the_on_disk_layout() {
-        let (key, stored, original_len) = (b"key".as_slice(), b"stored".as_slice(), 42u64);
-        let mut layout = Vec::new();
-        layout.extend_from_slice(&(key.len() as u32).to_le_bytes());
-        layout.extend_from_slice(&(stored.len() as u64).to_le_bytes());
-        layout.extend_from_slice(&original_len.to_le_bytes());
-        layout.extend_from_slice(key);
-        layout.extend_from_slice(stored);
-        assert_eq!(
-            record_checksum(key, stored, original_len),
-            crate::common::crc32(&layout)
-        );
+    fn only_segment(dir: &Path) -> PathBuf {
+        let mut files: Vec<PathBuf> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| segment_number(p).is_some())
+            .collect();
+        files.sort();
+        files.pop().unwrap()
     }
 
     #[test]
-    fn a_compressed_record_from_2x_stops_the_store_from_opening() {
+    fn puts_and_deletes_survive_a_reopen() {
         let dir = tempdir().unwrap();
-        let mut store = open(&dir);
-        store.put("key", b"value").unwrap();
-        drop(store);
-        let segment = segment_path(&dir.path().join("data"), 0);
-        let mut bytes = fs::read(&segment).unwrap();
-        bytes[0..4].copy_from_slice(&BLOB_MAGIC_COMPRESSED);
-        fs::write(&segment, bytes).unwrap();
-
-        let error = BlobStore::open(&dir.path().join("data"), &dir.path().join("wal"))
-            .err()
-            .unwrap();
-        assert!(
-            error.to_string().contains("LZ4-compressed record"),
-            "{}",
-            error
-        );
+        {
+            let mut store = BlobStore::open(dir.path()).unwrap();
+            store.put("a", b"1").unwrap();
+            store.put("b", b"2").unwrap();
+            store.put("a", b"3").unwrap();
+            store.delete("b").unwrap();
+            store.delete("missing").unwrap();
+            store.put("empty", b"").unwrap();
+        }
+        let store = BlobStore::open(dir.path()).unwrap();
+        assert_eq!(value(&store, "a"), Some(b"3".to_vec()));
+        assert_eq!(value(&store, "b"), None);
+        assert_eq!(value(&store, "empty"), Some(Vec::new()));
+        assert_eq!(store.keys(), vec!["a".to_string(), "empty".to_string()]);
+        assert!(store.damage().is_empty());
     }
 
     #[test]
-    fn the_last_record_of_a_key_wins_across_segments() {
+    fn a_write_cut_at_any_byte_is_dropped_and_the_rest_kept() {
         let dir = tempdir().unwrap();
-        let mut store = open(&dir);
-        // Segment 99 is 99/00/seg_0099.blob and segment 100 is
-        // 00/01/seg_0100.blob: in path order, 100 would come first.
-        store.current_segment = 99;
-        store.put("key", b"in segment 99").unwrap();
-        store.current_offset = SEGMENT_SIZE + 1;
-        store.put("key", b"in segment 100").unwrap();
-        assert_eq!(store.current_segment, 100);
-        drop(store);
-
-        let mut store = open(&dir);
-        assert_eq!(value(&store, "key").unwrap(), b"in segment 100");
-        assert_eq!(
-            (store.current_segment, store.current_offset > 0),
-            (100, true)
-        );
-
-        // New records go after the last one, and survive the next restart.
-        store.put("other", b"after the restart").unwrap();
-        drop(store);
-        let store = open(&dir);
-        assert_eq!(value(&store, "key").unwrap(), b"in segment 100");
-        assert_eq!(value(&store, "other").unwrap(), b"after the restart");
+        {
+            let mut store = BlobStore::open(dir.path()).unwrap();
+            store.put("a", b"first").unwrap();
+            store.put("b", b"second").unwrap();
+        }
+        let path = only_segment(dir.path());
+        let full = fs::read(&path).unwrap();
+        let first_end = SEGMENT_HEADER as usize + encode_record(TAG_PUT, "a", b"first").len();
+        for cut in first_end..full.len() {
+            let copy = tempdir().unwrap();
+            fs::write(copy.path().join(path.file_name().unwrap()), &full[..cut]).unwrap();
+            let mut store = BlobStore::open(copy.path()).unwrap();
+            assert_eq!(
+                value(&store, "a"),
+                Some(b"first".to_vec()),
+                "cut at {}",
+                cut
+            );
+            assert_eq!(value(&store, "b"), None, "cut at {}", cut);
+            store.put("c", b"after").unwrap();
+            drop(store);
+            let store = BlobStore::open(copy.path()).unwrap();
+            assert_eq!(
+                value(&store, "c"),
+                Some(b"after".to_vec()),
+                "cut at {}",
+                cut
+            );
+            assert!(store.damage().is_empty());
+        }
+        let mut zeros = full.clone();
+        zeros.extend_from_slice(&[0; 100]);
+        fs::write(&path, &zeros).unwrap();
+        let store = BlobStore::open(dir.path()).unwrap();
+        assert_eq!(value(&store, "b"), Some(b"second".to_vec()));
+        assert_eq!(fs::metadata(&path).unwrap().len(), full.len() as u64);
     }
 
     #[test]
-    fn the_index_keeps_the_blake3_of_each_value_after_a_restart() {
+    fn a_damaged_record_is_reported_and_reads_of_it_fail() {
         let dir = tempdir().unwrap();
-        let mut store = open(&dir);
-        store.put("key", b"value").unwrap();
-        store.put("other", b"other value").unwrap();
+        {
+            let mut store = BlobStore::open(dir.path()).unwrap();
+            store.put("a", b"first").unwrap();
+            store.put("b", b"second").unwrap();
+            store.put("c", b"third").unwrap();
+        }
+        let path = only_segment(dir.path());
+        let mut bytes = fs::read(&path).unwrap();
+        let second = SEGMENT_HEADER as usize + encode_record(TAG_PUT, "a", b"first").len() + 15;
+        bytes[second] ^= 0xff;
+        fs::write(&path, &bytes).unwrap();
+
+        let mut store = BlobStore::open(dir.path()).unwrap();
+        assert_eq!(store.damage().len(), 1);
+        assert_eq!(value(&store, "a"), Some(b"first".to_vec()));
+        assert_eq!(value(&store, "b"), None);
+        assert_eq!(value(&store, "c"), None);
+        store.put("d", b"fourth").unwrap();
+        assert_eq!(value(&store, "d"), Some(b"fourth".to_vec()));
         drop(store);
 
-        let store = open(&dir);
-        assert_eq!(
-            store.index.get("key").unwrap().blake3,
-            blake3_hash(b"value")
-        );
-        assert_eq!(
-            store.index.get("other").unwrap().blake3,
-            blake3_hash(b"other value")
-        );
+        // A record damaged after the store opened fails its read.
+        let store = BlobStore::open(dir.path()).unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        let first_value = SEGMENT_HEADER as usize + RECORD_HEADER as usize + 1;
+        bytes[first_value] ^= 0xff;
+        fs::write(&path, &bytes).unwrap();
+        assert!(store.get("a").is_err());
+        let entry = store.inventory("a").unwrap();
+        assert!(entry.blake3.is_err());
     }
 
     #[test]
-    fn a_put_interrupted_before_its_segment_write_leaves_the_key_as_it_was() {
+    fn compaction_keeps_live_values_and_removes_old_segments() {
         let dir = tempdir().unwrap();
-        let mut store = open(&dir);
-        store.put("key", b"old").unwrap();
-        // The process stops between the WAL entry of a put and its segment
-        // write.
-        store.wal.append_put("key", b"lost").unwrap();
+        let mut store = BlobStore::open(dir.path()).unwrap();
+        for i in 0..20 {
+            store.put(&format!("k{}", i), &[i as u8; 1000]).unwrap();
+        }
+        for i in 0..15 {
+            store.delete(&format!("k{}", i)).unwrap();
+        }
+        store.put("k19", b"new").unwrap();
+        let before = store.stats().disk_bytes;
+        let sealed = store.seal().unwrap();
+        assert_eq!(sealed.len(), 1);
+        let report = store.compact_segment(sealed[0]).unwrap();
+        assert!(report.dropped.is_empty());
+        assert!(store.stats().disk_bytes < before / 3, "{:?}", store.stats());
+        assert!(store.compact_segment(sealed[0]).is_err());
+        for i in 15..19 {
+            assert_eq!(value(&store, &format!("k{}", i)), Some(vec![i as u8; 1000]));
+        }
+        assert_eq!(value(&store, "k19"), Some(b"new".to_vec()));
         drop(store);
 
-        let mut store = open(&dir);
-        assert_eq!(value(&store, "key").unwrap(), b"old");
-
-        // The later writes of the key are not paired with the lost one.
-        store.put("key", b"new").unwrap();
-        store.delete("key").unwrap();
-        store.put("key", b"newest").unwrap();
-        drop(store);
-
-        let store = open(&dir);
-        assert_eq!(value(&store, "key").unwrap(), b"newest");
-        assert_eq!(
-            store.index.get("key").unwrap().blake3,
-            blake3_hash(b"newest")
-        );
+        let store = BlobStore::open(dir.path()).unwrap();
+        assert_eq!(store.keys().len(), 5);
+        assert_eq!(value(&store, "k0"), None);
+        assert_eq!(value(&store, "k19"), Some(b"new".to_vec()));
     }
 
     #[test]
-    fn records_missing_from_the_wal_are_kept() {
+    fn a_crash_between_the_copy_and_the_removal_loses_nothing() {
         let dir = tempdir().unwrap();
-        let mut store = open(&dir);
-        store.put("key", b"value").unwrap();
-        store.put("deleted", b"value").unwrap();
-        store.delete("deleted").unwrap();
+        let mut store = BlobStore::open(dir.path()).unwrap();
+        store.put("kept", b"value").unwrap();
+        store.put("gone", b"value").unwrap();
+        store.delete("gone").unwrap();
+        let sealed = store.seal().unwrap();
+        let old = fs::read(segment_path(dir.path(), sealed[0])).unwrap();
+        store.compact_segment(sealed[0]).unwrap();
         drop(store);
-        fs::remove_file(dir.path().join("wal").join("wal.log")).unwrap();
+        // The old segment back: the copies come after it and win.
+        fs::write(segment_path(dir.path(), sealed[0]), old).unwrap();
+        let store = BlobStore::open(dir.path()).unwrap();
+        assert_eq!(value(&store, "kept"), Some(b"value".to_vec()));
+        assert_eq!(value(&store, "gone"), None);
+    }
 
-        // Without the WAL, the deletion is unknown: both records come back,
-        // with the BLAKE3 of their value.
-        let store = open(&dir);
-        assert_eq!(value(&store, "key").unwrap(), b"value");
-        assert_eq!(value(&store, "deleted").unwrap(), b"value");
-        assert_eq!(
-            store.index.get("key").unwrap().blake3,
-            blake3_hash(b"value")
-        );
+    #[test]
+    fn data_of_minikv_2_is_refused() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("00").join("00")).unwrap();
+        let error = BlobStore::open(dir.path()).err().unwrap().to_string();
+        assert!(error.contains("minikv 2.x"), "{}", error);
+    }
+
+    #[test]
+    fn writes_roll_to_a_new_segment_past_the_segment_size() {
+        let dir = tempdir().unwrap();
+        let mut store = BlobStore::open(dir.path()).unwrap();
+        let value = vec![7u8; 1 << 20];
+        for i in 0..70 {
+            store.put(&format!("k{}", i), &value).unwrap();
+        }
+        assert_eq!(store.stats().segments, 2);
+        drop(store);
+        let store = BlobStore::open(dir.path()).unwrap();
+        assert_eq!(store.keys().len(), 70);
+        assert_eq!(store.get("k69").unwrap(), Some(value));
     }
 }
