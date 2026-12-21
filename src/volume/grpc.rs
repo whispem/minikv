@@ -188,12 +188,74 @@ impl VolumeInternal for VolumeGrpcService {
     }
 
     async fn ping(&self, _req: Request<PingRequest>) -> Result<Response<PingResponse>, Status> {
-        let stats = lock(&self.store).stats();
+        let store = lock(&self.store);
+        let stats = store.stats();
         Ok(Response::new(PingResponse {
             volume_id: self.volume_id.clone(),
             uptime_secs: self.started.elapsed().as_secs(),
             total_keys: stats.total_keys as u64,
             total_bytes: stats.total_bytes,
+            disk_bytes: stats.disk_bytes,
+            damage: store.damage().to_vec(),
+        }))
+    }
+
+    type InventoryStream = ReceiverStream<Result<InventoryItem, Status>>;
+
+    /// Reads every blob, one at a time, so that writes go on in between.
+    async fn inventory(
+        &self,
+        _req: Request<InventoryRequest>,
+    ) -> Result<Response<Self::InventoryStream>, Status> {
+        let keys = lock(&self.store).keys();
+        let store = self.store.clone();
+        let (tx, rx) = mpsc::channel(64);
+        tokio::task::spawn_blocking(move || {
+            for key in keys {
+                let Some(entry) = lock(&store).inventory(&key) else {
+                    continue;
+                };
+                let (blake3, error) = match entry.blake3 {
+                    Ok(blake3) => (blake3, String::new()),
+                    Err(error) => (String::new(), error),
+                };
+                let item = InventoryItem {
+                    key: entry.key,
+                    size: entry.size,
+                    blake3,
+                    error,
+                };
+                if tx.blocking_send(Ok(item)).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Response::new(ReceiverStream::new(rx)))
+    }
+
+    async fn seal(&self, _req: Request<SealRequest>) -> Result<Response<SealResponse>, Status> {
+        let store = self.store.clone();
+        let segments = tokio::task::spawn_blocking(move || lock(&store).seal())
+            .await
+            .map_err(internal)?
+            .map_err(internal)?;
+        Ok(Response::new(SealResponse { segments }))
+    }
+
+    async fn compact_segment(
+        &self,
+        req: Request<CompactSegmentRequest>,
+    ) -> Result<Response<CompactSegmentResponse>, Status> {
+        let segment = req.into_inner().segment;
+        let store = self.store.clone();
+        let report = tokio::task::spawn_blocking(move || lock(&store).compact_segment(segment))
+            .await
+            .map_err(internal)?
+            .map_err(internal)?;
+        Ok(Response::new(CompactSegmentResponse {
+            bytes_before: report.bytes_before,
+            bytes_after: report.bytes_after,
+            dropped: report.dropped,
         }))
     }
 

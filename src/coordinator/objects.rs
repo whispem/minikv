@@ -74,9 +74,9 @@ pub struct StoredObject {
 
 #[derive(Clone)]
 pub struct ObjectStore {
-    metadata: Arc<MetadataStore>,
-    placement: Arc<Mutex<PlacementManager>>,
-    raft: Arc<RaftNode>,
+    pub(crate) metadata: Arc<MetadataStore>,
+    pub(crate) placement: Arc<Mutex<PlacementManager>>,
+    pub(crate) raft: Arc<RaftNode>,
     clients: Arc<Mutex<HashMap<String, VolumeClient>>>,
 }
 
@@ -99,7 +99,7 @@ fn is_live(volume: &VolumeMetadata, now: u64) -> bool {
     volume.state.is_healthy() && now.saturating_sub(volume.last_heartbeat) <= VOLUME_TIMEOUT_MS
 }
 
-fn consensus_error(error: crate::Error) -> ObjectError {
+pub(crate) fn consensus_error(error: crate::Error) -> ObjectError {
     match error {
         crate::Error::NotLeader(leader) if leader != "unknown" => {
             ObjectError::NotLeader(Some(leader))
@@ -194,7 +194,7 @@ impl ObjectStore {
             .collect()
     }
 
-    fn client(&self, addr: &str) -> Result<VolumeClient, ClientError> {
+    pub(crate) fn client(&self, addr: &str) -> Result<VolumeClient, ClientError> {
         let mut clients = lock(&self.clients);
         if let Some(client) = clients.get(addr) {
             return Ok(client.clone());
@@ -204,7 +204,7 @@ impl ObjectStore {
         Ok(client)
     }
 
-    async fn ensure_leader(&self) -> Result<(), ObjectError> {
+    pub(crate) async fn ensure_leader(&self) -> Result<(), ObjectError> {
         let deadline = Instant::now() + LEADER_WAIT;
         loop {
             if self.raft.get_role() == RaftRole::Leader {
@@ -450,7 +450,7 @@ impl ObjectStore {
         .await;
     }
 
-    async fn delete_blob_from(&self, volume_ids: &[String], blob: &str) {
+    pub(crate) async fn delete_blob_from(&self, volume_ids: &[String], blob: &str) {
         let registry = self.metadata.list_volumes().unwrap_or_default();
         let deletions = volume_ids
             .iter()

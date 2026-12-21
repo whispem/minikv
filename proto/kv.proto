@@ -15,6 +15,12 @@ service VolumeInternal {
   
   // Health
   rpc Ping(PingRequest) returns (PingResponse);
+
+  // Maintenance: the size and BLAKE3 of every blob, then compaction one
+  // segment at a time, oldest first
+  rpc Inventory(InventoryRequest) returns (stream InventoryItem);
+  rpc Seal(SealRequest) returns (SealResponse);
+  rpc CompactSegment(CompactSegmentRequest) returns (CompactSegmentResponse);
 }
 
 // Coordinator service (Raft between coordinators)
@@ -88,6 +94,38 @@ message PingResponse {
   uint64 uptime_secs = 2;
   uint64 total_keys = 3;
   uint64 total_bytes = 4;
+  // Bytes of the segment files.
+  uint64 disk_bytes = 5;
+  // Damage found in the segments when the volume started.
+  repeated string damage = 6;
+}
+
+message InventoryRequest {}
+
+message InventoryItem {
+  string key = 1;
+  uint64 size = 2;
+  // Empty when the value could not be read; error then says why.
+  string blake3 = 3;
+  string error = 4;
+}
+
+message SealRequest {}
+
+message SealResponse {
+  // The segments to compact, oldest first.
+  repeated uint64 segments = 1;
+}
+
+message CompactSegmentRequest {
+  uint64 segment = 1;
+}
+
+message CompactSegmentResponse {
+  uint64 bytes_before = 1;
+  uint64 bytes_after = 2;
+  // Keys whose record could not be read, dropped from this volume.
+  repeated string dropped = 3;
 }
 
 // ===== Raft Messages =====

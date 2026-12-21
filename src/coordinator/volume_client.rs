@@ -98,4 +98,38 @@ impl VolumeClient {
     pub async fn ping(&mut self) -> Result<PingResponse, ClientError> {
         Ok(self.client.ping(PingRequest {}).await?.into_inner())
     }
+
+    /// Every blob of the volume, with its size and BLAKE3.
+    pub async fn inventory(&mut self) -> Result<Vec<InventoryItem>, ClientError> {
+        let mut stream = self
+            .client
+            .inventory(InventoryRequest {})
+            .await?
+            .into_inner();
+        let mut items = Vec::new();
+        while let Some(item) = stream.message().await? {
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    pub async fn seal(&mut self) -> Result<Vec<u64>, ClientError> {
+        Ok(self
+            .client
+            .seal(SealRequest {})
+            .await?
+            .into_inner()
+            .segments)
+    }
+
+    pub async fn compact_segment(
+        &mut self,
+        segment: u64,
+    ) -> Result<CompactSegmentResponse, ClientError> {
+        Ok(self
+            .client
+            .compact_segment(CompactSegmentRequest { segment })
+            .await?
+            .into_inner())
+    }
 }

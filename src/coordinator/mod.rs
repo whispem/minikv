@@ -9,6 +9,7 @@
 
 pub mod grpc;
 pub mod http;
+pub mod maintenance;
 pub mod metadata;
 pub mod objects;
 pub mod placement;

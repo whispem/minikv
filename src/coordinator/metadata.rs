@@ -164,6 +164,19 @@ impl MetadataStore {
         Ok(keys)
     }
 
+    /// The metadata of every key.
+    pub fn list_key_metadata(&self) -> Result<Vec<KeyMetadata>> {
+        let mut metas = Vec::new();
+        for item in self
+            .db
+            .iterator_cf(self.cf(CF_KEYS)?, rocksdb::IteratorMode::Start)
+        {
+            let (_, value) = item?;
+            metas.push(decode(&value)?);
+        }
+        Ok(metas)
+    }
+
     /// Applies `change`, from Raft entry `index` of term `term`.
     pub fn apply(&self, change: KeyChange<'_>, index: u64, term: u64) -> Result<()> {
         let mut batch = WriteBatch::default();

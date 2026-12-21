@@ -240,18 +240,67 @@ pub fn create_router(state: CoordState, guard: HttpGuard) -> Router {
         .route("/metrics", axum::routing::get(metrics))
         .layer(DefaultBodyLimit::max(guard.max_value_bytes))
         .route_layer(middleware::from_fn_with_state(
-            Arc::new(guard.token),
+            Arc::new(guard.token.clone()),
             require_token,
         ))
         .route_layer(middleware::from_fn_with_state(
             Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             limit_requests,
         ));
+    // Maintenance reads every blob: it has no time limit, and runs one at a
+    // time.
+    let maintenance = Router::new()
+        .route("/admin/verify", axum::routing::post(admin_verify))
+        .route("/admin/repair", axum::routing::post(admin_repair))
+        .route("/admin/compact", axum::routing::post(admin_compact))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::new(Semaphore::new(1)),
+            one_at_a_time,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            Arc::new(guard.token.clone()),
+            require_token,
+        ));
     Router::new()
         .route("/health/ready", axum::routing::get(health_ready))
         .route("/health/live", axum::routing::get(health_live))
         .merge(protected)
+        .merge(maintenance)
         .with_state(state)
+}
+
+async fn one_at_a_time(
+    State(slot): State<Arc<Semaphore>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Ok(_slot) = slot.try_acquire() else {
+        return (
+            StatusCode::CONFLICT,
+            axum::Json(json!({ "error": "another verify, repair or compact is running" })),
+        )
+            .into_response();
+    };
+    next.run(request).await
+}
+
+fn report<T: serde::Serialize>(result: Result<T, ObjectError>) -> Response {
+    match result {
+        Ok(report) => axum::Json(report).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn admin_verify(State(state): State<CoordState>) -> Response {
+    report(state.objects.verify().await)
+}
+
+async fn admin_repair(State(state): State<CoordState>) -> Response {
+    report(state.objects.repair().await)
+}
+
+async fn admin_compact(State(state): State<CoordState>) -> Response {
+    report(state.objects.compact().await)
 }
 
 async fn require_token(State(token): State<Arc<Token>>, request: Request, next: Next) -> Response {
